@@ -95,7 +95,9 @@ VERSION_LABELS = [("Default", u"(as in the setup)"), ("R2018", u"AutoCAD 2018"),
 PROGRESS_COLS = ("PdfState", "PdfText", "PdfTip", "DwgState", "DwgText", "DwgTip")
 FMT_PREFIX = {"pdf": "Pdf", "dwg": "Dwg"}     # table column prefix per format
 GRID_COL = {"pdf": 4, "dwg": 5}             # index of each progress column in the grid
-BG_STALL_SECONDS = 15 * 60      # background: give up when no new PDF for this long
+# Background PDFs have no time limit: Revit's worker can take 20+ minutes per
+# heavy sheet. Collecting ends when every PDF is in, when Revit reports the
+# background export ended (+ this grace), or when the user presses Stop.
 BG_GRACE_SECONDS = 20           # background: wait this long after Revit says it's done
 COLOR_LABELS = [("Color", u"Color"), ("GrayScale", u"Grayscale"),
                 ("BlackLine", u"Black lines")]
@@ -640,8 +642,6 @@ class BackgroundCollector(object):
         if self.exported_at is not None and time.time() - self.exported_at > BG_GRACE_SECONDS \
                 and quiet > BG_GRACE_SECONDS:
             return self.finish(u"Revit's background export ended without this sheet")
-        if quiet > BG_STALL_SECONDS:
-            return self.finish(u"no PDF arrived for {0} minutes".format(BG_STALL_SECONDS // 60))
 
     def finish(self, reason=None):
         if self.done:
