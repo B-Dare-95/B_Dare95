@@ -95,7 +95,9 @@ VERSION_LABELS = [("Default", u"(as in the setup)"), ("R2018", u"AutoCAD 2018"),
 PROGRESS_COLS = ("PdfState", "PdfText", "PdfTip", "DwgState", "DwgText", "DwgTip")
 FMT_PREFIX = {"pdf": "Pdf", "dwg": "Dwg"}     # table column prefix per format
 GRID_COL = {"pdf": 4, "dwg": 5}             # index of each progress column in the grid
-BG_STALL_SECONDS = 15 * 60      # background: give up when no new PDF for this long
+# Background PDFs have no time limit: Revit's worker can take 20+ minutes per
+# heavy sheet. Collecting ends when every PDF is in, when Revit reports the
+# background export ended (+ this grace), or when the user presses Stop.
 BG_GRACE_SECONDS = 20           # background: wait this long after Revit says it's done
 COLOR_LABELS = [("Color", u"Color"), ("GrayScale", u"Grayscale"),
                 ("BlackLine", u"Black lines")]
@@ -589,8 +591,6 @@ class BackgroundCollector(object):
         if self.exported_at is not None and time.time() - self.exported_at > BG_GRACE_SECONDS \
                 and quiet > BG_GRACE_SECONDS:
             return self.finish(u"Revit's background export ended without this sheet")
-        if quiet > BG_STALL_SECONDS:
-            return self.finish(u"no PDF arrived for {0} minutes".format(BG_STALL_SECONDS // 60))
 
     def finish(self, reason=None):
         if self.done:
@@ -609,7 +609,7 @@ class BackgroundCollector(object):
 
     def abort(self):
         self.aborted = True
-        self.finish(u"stopped - Revit may still write it in the temp folder")
+        self.finish(u"stopped")
 
 
 def say(message, sub=None):
@@ -1508,7 +1508,8 @@ class ExportWindow(object):
         self.run = {"s": s, "jobs": jobs, "index": 0, "done": 0, "failed": 0,
                     "files": total_files, "failures": [], "timings": [],
                     "started": datetime.datetime.now(), "clock": time.time(),
-                    "stage": stage, "bg": None, "notes": list(self.run_notes)}
+                    "stage": stage, "bg": None, "notes": list(self.run_notes),
+                    "row_order": [row["Id"] for row in rows]}
         self._set_busy(True)
         self._show_next()
         self.handler.step = self._export_step
@@ -1546,7 +1547,7 @@ class ExportWindow(object):
             r["done"] += 1
         else:
             r["failed"] += 1
-            r["failures"].append(u"{0}  {1}:  {2}".format(label, name, reason))
+            r["failures"].append((label, name, reason))
         self._mark(rows, fmt, ok, reason if not ok else detail, seconds)
         if seconds is not None:
             r["timings"].append({"fmt": label, "name": name, "count": count or len(rows),
@@ -1592,6 +1593,8 @@ class ExportWindow(object):
             reason = friendly_error(ex)
             if j["kind"] == "file":
                 self._record(fmt, job_rows, name, False, reason, seconds)
+            elif j["kind"] == "background":
+                self._background_fallback(j, reason)
             else:
                 for row in job_rows:
                     self._record(fmt, [row], name, False, reason)
@@ -1603,6 +1606,27 @@ class ExportWindow(object):
         else:
             self._end_jobs()
 
+    def _background_fallback(self, j, reason):
+        """Revit refused the background export - usually because its background
+        process is still busy with an earlier batch (one that was stopped keeps
+        running until it's done). Export these sheets one by one instead of
+        failing them all, in the same sheet-by-sheet order as a normal run."""
+        r = self.run
+        s = r["s"]
+        r["notes"].append(
+            u"Revit's background export couldn't start ({0}). This usually means an "
+            u"earlier background export is still running - restart Revit to end it. "
+            u"These PDFs were exported one by one instead.".format(reason))
+        new = []
+        for t in j["targets"]:
+            new.append({"fmt": "pdf", "rows": [t["row"]], "name": t["name"], "kind": "file",
+                        "files": 1, "rows_key": t["row"]["Id"],
+                        "run": self._job(export_pdf, self.doc, t["folder"], t["name"],
+                                         [t["item"]], s)})
+        self._set_progress(j["rows"], "pdf", u"wait", u"waiting")
+        rest = core.order_jobs(new + r["jobs"][r["index"] + 1:], r["row_order"])
+        r["jobs"] = r["jobs"][:r["index"] + 1] + rest
+
     def _end_jobs(self):
         """No more jobs to start: finish now, or once the background PDFs are in."""
         r = self.run
@@ -1611,6 +1635,10 @@ class ExportWindow(object):
         bg = r.get("bg")
         if bg is not None and not bg.done:
             if self.stop[0]:
+                r["notes"].append(
+                    u"Revit's background process keeps working on the stopped PDFs until "
+                    u"it's done, and won't take a new background export meanwhile. "
+                    u"Restart Revit to end it sooner.")
                 bg.abort()              # calls _bg_done -> _finish
             else:
                 self.f("ResultText").Text = u"Waiting for Revit's background PDFs  ({0} of {1} files done)".format(
@@ -1701,8 +1729,10 @@ class ExportWindow(object):
             # clean_stages() removes that folder on a later run instead
             shutil.rmtree(r["stage"], ignore_errors=True)
         if failures:
+            lines = core.collapse_failures(failures)
             say(u"{0} of {1} files failed".format(failed, r["files"]),
-                u"\n".join(failures[:12]) + (u"\n..." if len(failures) > 12 else u""))
+                u"\n".join(lines[:12] + [u"Note: " + n for n in r["notes"]]) +
+                (u"\n..." if len(lines) > 12 else u""))
         if done and s["open_folder"]:
             try:
                 System.Diagnostics.Process.Start(u"explorer.exe", u'"{0}"'.format(s["folder"]))
