@@ -95,9 +95,7 @@ VERSION_LABELS = [("Default", u"(as in the setup)"), ("R2018", u"AutoCAD 2018"),
 PROGRESS_COLS = ("PdfState", "PdfText", "PdfTip", "DwgState", "DwgText", "DwgTip")
 FMT_PREFIX = {"pdf": "Pdf", "dwg": "Dwg"}     # table column prefix per format
 GRID_COL = {"pdf": 4, "dwg": 5}             # index of each progress column in the grid
-# Background PDFs have no time limit: Revit's worker can take 20+ minutes per
-# heavy sheet. Collecting ends when every PDF is in, when Revit reports the
-# background export ended (+ this grace), or when the user presses Stop.
+BG_STALL_SECONDS = 15 * 60      # background: give up when no new PDF for this long
 BG_GRACE_SECONDS = 20           # background: wait this long after Revit says it's done
 COLOR_LABELS = [("Color", u"Color"), ("GrayScale", u"Grayscale"),
                 ("BlackLine", u"Black lines")]
@@ -446,57 +444,6 @@ def friendly_error(ex):
 
 
 # =============================================================================
-# RESET DWG - breaks a series of PDFs (PDF only ticked)
-# =============================================================================
-# Tested on a real project: PDFs exported back to back got a few minutes
-# slower each; with a DWG export between them they didn't. When the user only
-# wants PDFs, a throw-away DWG of the lightest sheet plays that role. It is
-# written to the run's temp folder and deleted at once. Read-only for the model.
-def _placed_view_count(sheet):
-    try:
-        return sheet.GetAllPlacedViews().Count
-    except Exception:
-        return 9999
-
-
-def _helper_timing(t):
-    """Log rows that aren't a real file: the background start and the resets."""
-    return t["name"].startswith(u"start: ") or t["name"].startswith(u"reset: ")
-
-
-def lightest_sheet(items):
-    """The sheet with the fewest views on it - ideally title block only, like
-    a cover sheet - so the reset DWG costs as little as possible. None when
-    the model has no sheets."""
-    best = None
-    for item in items:
-        count = _placed_view_count(item.el)
-        if best is None or count < best[0]:
-            best = (count, item)
-            if count == 0:
-                break
-    return best[1] if best else None
-
-
-def export_reset_dwg(doc, stage, item):
-    """Export the reset DWG into stage\\reset and delete everything written."""
-    folder = os.path.join(stage, u"reset")
-    if not os.path.isdir(folder):
-        os.makedirs(folder)
-    opts = DB.DWGExportOptions()        # Revit defaults: no setup to load
-    try:
-        opts.MergedViews = True         # one file, no xrefs
-        doc.Export(folder, u"reset", _id_list([item]), opts)
-    finally:
-        _dispose(opts)
-        for f in os.listdir(folder):    # .dwg, .pcp, images - all of it
-            try:
-                os.remove(os.path.join(folder, f))
-            except Exception:
-                pass
-
-
-# =============================================================================
 # BACKGROUND PDF (Revit 2025+, optional checkbox)
 # =============================================================================
 # Revit writes "<Sheet Number>.pdf" into a local temp folder; each file is
@@ -642,6 +589,8 @@ class BackgroundCollector(object):
         if self.exported_at is not None and time.time() - self.exported_at > BG_GRACE_SECONDS \
                 and quiet > BG_GRACE_SECONDS:
             return self.finish(u"Revit's background export ended without this sheet")
+        if quiet > BG_STALL_SECONDS:
+            return self.finish(u"no PDF arrived for {0} minutes".format(BG_STALL_SECONDS // 60))
 
     def finish(self, reason=None):
         if self.done:
@@ -660,7 +609,7 @@ class BackgroundCollector(object):
 
     def abort(self):
         self.aborted = True
-        self.finish(u"stopped")
+        self.finish(u"stopped - Revit may still write it in the temp folder")
 
 
 def say(message, sub=None):
@@ -1206,7 +1155,6 @@ class ExportWindow(object):
         s["pdf_color"] = COLOR_LABELS[max(0, f("CmbColor").SelectedIndex)][0]
         s["pdf_dpi"] = int(f("CmbDpi").SelectedItem or 300)
         s["pdf_background"] = bool(f("ChkBackground").IsChecked)
-        s["pdf_reset_dwg"] = bool(f("ChkResetDwg").IsChecked)
         for key, name in self.PDF_CHECKS:
             s[key] = bool(f(name).IsChecked)
 
@@ -1269,7 +1217,6 @@ class ExportWindow(object):
             f("CmbColor").SelectedIndex = [k for k, _ in COLOR_LABELS].index(s["pdf_color"])
             f("CmbDpi").SelectedItem = u"{0}".format(s["pdf_dpi"])
             f("ChkBackground").IsChecked = s["pdf_background"]
-            f("ChkResetDwg").IsChecked = s["pdf_reset_dwg"]
             for key, name in self.PDF_CHECKS:
                 f(name).IsChecked = s[key]
 
@@ -1492,27 +1439,7 @@ class ExportWindow(object):
             for row, item in pairs:
                 name = name_for("dwg", u".dwg", row["FileName"])
                 job("dwg", [row], name, self._job(export_dwg, self.doc, folder, name, item, s))
-        jobs = core.order_jobs(jobs, [r["Id"] for r in rows])
-        return self._with_resets(s, jobs)
-
-    def _with_resets(self, s, jobs):
-        """PDF only: a throw-away DWG between every two PDFs (see RESET DWG).
-        With DWG ticked the real DWGs already sit between the PDFs."""
-        self.reset_sheet = None
-        pdfs = [j for j in jobs if j["fmt"] == "pdf" and j["kind"] == "file"]
-        if not s["pdf_reset_dwg"] or "dwg" in s["formats"] or len(pdfs) < 2:
-            return jobs
-        sheet = lightest_sheet(self.items["sheets"])
-        if sheet is None:
-            self.run_notes.append(u"No sheet in the model for the temporary DWG, so PDFs ran back to back.")
-            return jobs
-        self.reset_sheet = sheet
-
-        def make_reset():
-            return {"fmt": "reset", "rows": [], "files": 0, "kind": "reset", "rows_key": None,
-                    "name": u"{0} - {1}".format(sheet.number, sheet.name),
-                    "run": lambda: export_reset_dwg(self.doc, self.run["stage"], sheet)}
-        return core.insert_resets(jobs, make_reset)
+        return core.order_jobs(jobs, [r["Id"] for r in rows])
 
     @staticmethod
     def _job(fn, *args):
@@ -1581,8 +1508,7 @@ class ExportWindow(object):
         self.run = {"s": s, "jobs": jobs, "index": 0, "done": 0, "failed": 0,
                     "files": total_files, "failures": [], "timings": [],
                     "started": datetime.datetime.now(), "clock": time.time(),
-                    "stage": stage, "bg": None, "notes": list(self.run_notes),
-                    "row_order": [row["Id"] for row in rows]}
+                    "stage": stage, "bg": None, "notes": list(self.run_notes)}
         self._set_busy(True)
         self._show_next()
         self.handler.step = self._export_step
@@ -1599,10 +1525,8 @@ class ExportWindow(object):
             j = r["jobs"][r["index"]]
             if j["kind"] == "file":
                 self._busy(j["rows"], j["fmt"])
-            label = (u"Temporary DWG to keep PDFs fast:" if j["kind"] == "reset"
-                     else core.FORMAT_LABELS[j["fmt"]])
             self.f("ResultText").Text = u"Job {0} of {1}:  {2}  {3}".format(
-                r["index"] + 1, len(r["jobs"]), label, j["name"])
+                r["index"] + 1, len(r["jobs"]), core.FORMAT_LABELS[j["fmt"]], j["name"])
 
     def _export_step(self, uiapp):
         """ExternalEvent body. Any unexpected error ends the run cleanly
@@ -1622,7 +1546,7 @@ class ExportWindow(object):
             r["done"] += 1
         else:
             r["failed"] += 1
-            r["failures"].append((label, name, reason))
+            r["failures"].append(u"{0}  {1}:  {2}".format(label, name, reason))
         self._mark(rows, fmt, ok, reason if not ok else detail, seconds)
         if seconds is not None:
             r["timings"].append({"fmt": label, "name": name, "count": count or len(rows),
@@ -1643,37 +1567,8 @@ class ExportWindow(object):
             return self._end_jobs()
 
         j = r["jobs"][r["index"]]
-        clock = time.time()             # time only the Revit export
-        if j["kind"] == "reset":
-            self._run_reset(j, clock)
-        else:
-            self._run_job(j, clock)
-        r["index"] += 1
-
-        if r["index"] < len(r["jobs"]) and not self.stop[0]:
-            self._show_next()
-            self.ext_event.Raise()      # next job in a NEW event, after Revit idles
-        else:
-            self._end_jobs()
-
-    def _run_reset(self, j, clock):
-        """The throw-away DWG between two PDFs. Logged as 'reset: ...' so its
-        cost is visible; a failure is a note, never a failed sheet."""
-        r = self.run
-        try:
-            j["run"]()
-            ok, reason = True, u""
-        except Exception as ex:
-            ok, reason = False, friendly_error(ex)
-            note = u"A temporary DWG failed ({0}); later PDFs may slow down.".format(reason)
-            if note not in r["notes"]:
-                r["notes"].append(note)
-        r["timings"].append({"fmt": u"DWG", "name": u"reset: " + j["name"], "count": 0,
-                             "seconds": time.time() - clock, "ok": ok, "reason": reason})
-
-    def _run_job(self, j, clock):
-        r = self.run
         fmt, job_rows, name = j["fmt"], j["rows"], j["name"]
+        clock = time.time()             # time only the Revit export
         try:
             j["run"]()
             seconds = time.time() - clock
@@ -1697,33 +1592,16 @@ class ExportWindow(object):
             reason = friendly_error(ex)
             if j["kind"] == "file":
                 self._record(fmt, job_rows, name, False, reason, seconds)
-            elif j["kind"] == "background":
-                self._background_fallback(j, reason)
             else:
                 for row in job_rows:
                     self._record(fmt, [row], name, False, reason)
+        r["index"] += 1
 
-    def _background_fallback(self, j, reason):
-        """Revit refused the background export - usually because its background
-        process is still busy with an earlier batch (one that was stopped keeps
-        running until it's done). Export these sheets one by one instead of
-        failing them all: same sheet-by-sheet order and temporary DWGs as a
-        normal run."""
-        r = self.run
-        s = r["s"]
-        r["notes"].append(
-            u"Revit's background export couldn't start ({0}). This usually means an "
-            u"earlier background export is still running - restart Revit to end it. "
-            u"These PDFs were exported one by one instead.".format(reason))
-        new = []
-        for t in j["targets"]:
-            new.append({"fmt": "pdf", "rows": [t["row"]], "name": t["name"], "kind": "file",
-                        "files": 1, "rows_key": t["row"]["Id"],
-                        "run": self._job(export_pdf, self.doc, t["folder"], t["name"],
-                                         [t["item"]], s)})
-        self._set_progress(j["rows"], "pdf", u"wait", u"waiting")
-        rest = core.order_jobs(new + r["jobs"][r["index"] + 1:], r["row_order"])
-        r["jobs"] = r["jobs"][:r["index"] + 1] + self._with_resets(s, rest)
+        if r["index"] < len(r["jobs"]) and not self.stop[0]:
+            self._show_next()
+            self.ext_event.Raise()      # next job in a NEW event, after Revit idles
+        else:
+            self._end_jobs()
 
     def _end_jobs(self):
         """No more jobs to start: finish now, or once the background PDFs are in."""
@@ -1733,10 +1611,6 @@ class ExportWindow(object):
         bg = r.get("bg")
         if bg is not None and not bg.done:
             if self.stop[0]:
-                r["notes"].append(
-                    u"Revit's background process keeps working on the stopped PDFs until "
-                    u"it's done, and won't take a new background export meanwhile. "
-                    u"Restart Revit to end it sooner.")
                 bg.abort()              # calls _bg_done -> _finish
             else:
                 self.f("ResultText").Text = u"Waiting for Revit's background PDFs  ({0} of {1} files done)".format(
@@ -1814,7 +1688,7 @@ class ExportWindow(object):
         if skipped:
             summary += u", {0} skipped (stopped)".format(skipped)
         summary += u"  in {0}".format(core.fmt_seconds(total))
-        slow = core.slowest([t for t in r["timings"] if not _helper_timing(t)], 1)
+        slow = core.slowest([t for t in r["timings"] if not t["name"].startswith(u"start: ")], 1)
         if slow:
             summary += u"   |   slowest: {0} {1} ({2})".format(
                 slow[0]["fmt"], slow[0]["name"], core.fmt_seconds(slow[0]["seconds"]))
@@ -1827,10 +1701,8 @@ class ExportWindow(object):
             # clean_stages() removes that folder on a later run instead
             shutil.rmtree(r["stage"], ignore_errors=True)
         if failures:
-            lines = core.collapse_failures(failures)
             say(u"{0} of {1} files failed".format(failed, r["files"]),
-                u"\n".join(lines[:12] + [u"Note: " + n for n in r["notes"]]) +
-                (u"\n..." if len(lines) > 12 else u""))
+                u"\n".join(failures[:12]) + (u"\n..." if len(failures) > 12 else u""))
         if done and s["open_folder"]:
             try:
                 System.Diagnostics.Process.Start(u"explorer.exe", u'"{0}"'.format(s["folder"]))
@@ -1844,15 +1716,10 @@ class ExportWindow(object):
             return
         by_fmt = {}
         for t in timings:
-            if not _helper_timing(t):
+            if not t["name"].startswith(u"start: "):
                 by_fmt.setdefault(t["fmt"], []).append(t["seconds"])
         engine = (u"Revit background export" if s["pdf_background"]
                   else u"one Revit call per sheet")
-        resets = [t["seconds"] for t in timings if t["name"].startswith(u"reset: ")]
-        if resets:
-            engine += u"; temporary DWG between PDFs ({0}, {1} total, {2} avg)".format(
-                bd.plural(len(resets), u"reset"), core.fmt_seconds(sum(resets)),
-                core.fmt_seconds(sum(resets) / len(resets)))
         averages = u", ".join(u"{0} {1} avg over {2}".format(
             fmt, core.fmt_seconds(sum(v) / len(v)), len(v)) for fmt, v in sorted(by_fmt.items()))
         header = [u"Model: {0}".format(self.resolver.model),
