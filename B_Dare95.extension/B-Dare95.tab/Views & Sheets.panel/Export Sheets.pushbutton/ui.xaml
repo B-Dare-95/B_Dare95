@@ -508,6 +508,10 @@
               </Grid>
               <TextBlock Text="Paper size and orientation always come from each sheet's title block." Style="{StaticResource Sub}" FontSize="11" Margin="0,6,0,0"/>
 
+              <TextBlock Text="Speed" Style="{StaticResource Cap}"/>
+              <CheckBox x:Name="ChkResetDwg" Content="Break the PDF series with a temporary DWG" ToolTip="When only PDF is ticked: after each PDF, a throw-away DWG of the lightest sheet is exported to a local temp folder and deleted at once. A DWG export between two PDFs stops Revit's PDFs getting slower with every sheet. Nothing reaches your folder and nothing in the model changes."/>
+              <TextBlock Style="{StaticResource Sub}" FontSize="11" Margin="26,2,0,0" Text="Only used when DWG isn't ticked. Adds about a second per sheet; the file is deleted straight away."/>
+
               <TextBlock Text="Paper placement" Style="{StaticResource Cap}"/>
               <RadioButton x:Name="RbCenter" GroupName="PdfPlace" Content="Center" IsChecked="True"/>
               <StackPanel Orientation="Horizontal">

@@ -89,6 +89,10 @@ DEFAULTS = {
     # 2025+, Sheets only) hands them to Revit's background process instead,
     # in one batch written to a local temp folder, then renamed and moved.
     "pdf_background": False,
+    # PDF only (no DWG ticked): after each PDF, export a throw-away DWG of the
+    # lightest sheet into the temp folder and delete it. A DWG export between
+    # two PDFs stops Revit's PDF export getting slower with every sheet.
+    "pdf_reset_dwg": True,
     "pdf_combined_name": PATTERN_COMBINED,
     "pdf_group_by": u"",
     "pdf_placement": "center",           # center | offset
@@ -340,6 +344,23 @@ def order_jobs(jobs, row_order):
     for rest in by_key.values():        # rows not in row_order (shouldn't happen)
         ordered.extend(rest)
     return ordered
+
+
+def insert_resets(jobs, make_reset):
+    """A reset job (make_reset()) between every two PDF jobs that have no DWG
+    job between them already. Nothing after the last PDF: no PDF follows it.
+    Used when only PDF is ticked - the reset is the DWG that breaks the series."""
+    out = []
+    pending = False                     # a PDF ran and nothing broke the series yet
+    for j in jobs:
+        if j.get("fmt") == "pdf":
+            if pending:
+                out.append(make_reset())
+            pending = True
+        elif j.get("fmt") == "dwg":
+            pending = False
+        out.append(j)
+    return out
 
 
 def group_rows(rows, key_of):
