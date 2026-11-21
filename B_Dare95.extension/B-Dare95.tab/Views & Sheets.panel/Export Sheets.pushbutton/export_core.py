@@ -85,10 +85,6 @@ DEFAULTS = {
     "open_folder": True,
     # PDF
     "pdf_output": "separate",            # separate | combine | group
-    # Separate PDFs are one Revit export call per sheet. pdf_background (Revit
-    # 2025+, Sheets only) hands them to Revit's background process instead,
-    # in one batch written to a local temp folder, then renamed and moved.
-    "pdf_background": False,
     "pdf_combined_name": PATTERN_COMBINED,
     "pdf_group_by": u"",
     "pdf_placement": "center",           # center | offset
@@ -180,8 +176,6 @@ def clean_settings(loaded):
                               if isinstance(k, _TEXT) and isinstance(v, _TEXT))
         if key in CHOICES and s[key] not in CHOICES[key]:
             s[key] = default
-    if "pdf_background" not in loaded and loaded.get("pdf_engine") == "background":
-        s["pdf_background"] = True          # settings saved before the checkbox
     s["formats"] = [f for f in s["formats"] if f in FORMATS]
     if s["pdf_zoom_pct"] < 10 or s["pdf_zoom_pct"] > 1000:
         s["pdf_zoom_pct"] = 100
@@ -325,8 +319,8 @@ def order_jobs(jobs, row_order):
     minutes slower than the one before (Revit's PDF export builds up within a
     session); with a DWG between two PDFs the build-up mostly went away.
 
-    Jobs covering several rows (a combined PDF, or Revit's background PDF
-    batch) stay first, in their own order. row_order: row keys in table order.
+    Jobs covering several rows (a combined PDF, or one per parameter value)
+    stay first, in their own order. row_order: row keys in table order.
     A job dict needs "rows_key" (the key of its single row) or None for a
     multi-row job."""
     multi = [j for j in jobs if j.get("rows_key") is None]
@@ -387,84 +381,6 @@ def group_rows(rows, key_of):
 STATE_DIR = os.path.join(os.getenv("APPDATA") or os.path.expanduser("~"),
                          "B_Dare95", "ExportSheets")
 STORE_FILE = os.path.join(STATE_DIR, "profiles.json")
-
-
-# =============================================================================
-# BATCH PDF: Revit names each file by Sheet Number; find the sheet again
-# =============================================================================
-def _norm(text):
-    return u"".join(c for c in to_text(text).lower() if c.isalnum())
-
-
-def match_file(stem, keys):
-    """Which sheet number (in keys) a Revit-written file name belongs to.
-
-    Exact name first, then the same letters and digits ignoring case and
-    punctuation (Revit may swap characters it can't use in a file name),
-    then the longest sheet number the name ends with (in case Revit adds
-    something in front). None when nothing fits."""
-    stem = to_text(stem)
-    if stem in keys:
-        return stem
-    n = _norm(stem)
-    for key in keys:
-        if _norm(key) == n:
-            return key
-    best = None
-    for key in keys:
-        k = _norm(key)
-        if k and n.endswith(k) and (best is None or len(k) > len(_norm(best))):
-            best = key
-    return best
-
-
-def duplicate_keys(keys):
-    """Sheet numbers that would give the same file name (can't be batched)."""
-    seen, dup = {}, set()
-    for key in keys:
-        n = _norm(key)
-        if n in seen:
-            dup.add(key)
-            dup.add(seen[n])
-        seen[n] = key
-    return dup
-
-
-# =============================================================================
-# STAGE FOLDER  (%LOCALAPPDATA%\B_Dare95\ExportSheets\Stage) - Revit writes
-# here first, on the local disk; finished files are moved to the real folder
-# =============================================================================
-STAGE_ROOT = os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),
-                          "B_Dare95", "ExportSheets", "Stage")
-
-
-def new_stage(now, root=STAGE_ROOT):
-    """A new empty folder for one run."""
-    base = os.path.join(root, now.strftime("run_%Y%m%d_%H%M%S"))
-    path, n = base, 1
-    while os.path.exists(path):
-        n += 1
-        path = u"{0}_{1}".format(base, n)
-    os.makedirs(path)
-    return path
-
-
-def clean_stages(root=STAGE_ROOT, older_than_hours=12, now=None):
-    """Delete run folders left behind by runs that crashed or were stopped."""
-    import shutil
-    import time as _time
-    limit = (now or _time.time()) - older_than_hours * 3600
-    try:
-        names = os.listdir(root)
-    except Exception:
-        return
-    for name in names:
-        path = os.path.join(root, name)
-        try:
-            if os.path.isdir(path) and os.path.getmtime(path) < limit:
-                shutil.rmtree(path, ignore_errors=True)
-        except Exception:
-            pass
 
 
 # =============================================================================

@@ -494,10 +494,6 @@
             <StackPanel x:Name="PagePdf">
               <TextBlock Text="Output" Style="{StaticResource Cap}"/>
               <RadioButton x:Name="RbSeparate" GroupName="PdfOut" Content="One PDF per sheet / view" IsChecked="True"/>
-              <StackPanel x:Name="BackgroundPanel" Margin="26,2,0,6">
-                <CheckBox x:Name="ChkBackground" Content="Use Revit's background export" ToolTip="Revit 2025+, sheets only. Revit makes the PDFs in its own background process while you keep working; they arrive in a local temp folder and are renamed and moved."/>
-                <TextBlock Style="{StaticResource Sub}" FontSize="11" Margin="26,2,0,0" Text="Sheets only. The PDFs run as one batch while the DWGs export one by one."/>
-              </StackPanel>
               <RadioButton x:Name="RbCombine" GroupName="PdfOut" Content="Combine everything into ONE PDF"/>
               <Grid Margin="26,2,0,4">
                 <TextBox x:Name="TxtCombinedName" Height="26" FontFamily="Consolas" ToolTip="File name of the combined PDF. Project tokens work here, e.g. {Project Number}, {Export Date}."/>

@@ -28,7 +28,6 @@ __persistentengine__ = True
 import datetime
 import os
 import re
-import shutil
 import sys
 import time
 
@@ -40,9 +39,7 @@ clr.AddReference("PresentationFramework")
 clr.AddReference("WindowsBase")
 
 import System
-from System import Environment, TimeSpan
-from System.IO import File, FileMode, FileAccess, FileShare
-from System.Windows.Threading import DispatcherTimer
+from System import Environment
 from System.Collections.Generic import List
 from System.ComponentModel import CancelEventHandler
 from System.Data import DataTable, DataColumnChangeEventHandler
@@ -95,10 +92,6 @@ VERSION_LABELS = [("Default", u"(as in the setup)"), ("R2018", u"AutoCAD 2018"),
 PROGRESS_COLS = ("PdfState", "PdfText", "PdfTip", "DwgState", "DwgText", "DwgTip")
 FMT_PREFIX = {"pdf": "Pdf", "dwg": "Dwg"}     # table column prefix per format
 GRID_COL = {"pdf": 4, "dwg": 5}             # index of each progress column in the grid
-# Background PDFs have no time limit: Revit's worker can take 20+ minutes per
-# heavy sheet. Collecting ends when every PDF is in, when Revit reports the
-# background export ended (+ this grace), or when the user presses Stop.
-BG_GRACE_SECONDS = 20           # background: wait this long after Revit says it's done
 COLOR_LABELS = [("Color", u"Color"), ("GrayScale", u"Grayscale"),
                 ("BlackLine", u"Black lines")]
 
@@ -445,173 +438,6 @@ def friendly_error(ex):
     return text[0] if text else u"unknown error"
 
 
-# =============================================================================
-# BACKGROUND PDF (Revit 2025+, optional checkbox)
-# =============================================================================
-# Revit writes "<Sheet Number>.pdf" into a local temp folder; each file is
-# then matched to its sheet, renamed to the File Name pane's name and moved
-# to the real folder. Sheets only: sheet numbers are unique, view names not.
-def background_supported():
-    return hasattr(DB.PDFExportOptions, "SetExportInBackground")
-
-
-def sheet_number_rule():
-    rule = DB.TableCellCombinedParameterData.Create()
-    rule.CategoryId = DB.ElementId(DB.BuiltInCategory.OST_Sheets)
-    rule.ParamId = DB.ElementId(DB.BuiltInParameter.SHEET_NUMBER)
-    rule.Prefix = u""
-    rule.Suffix = u""
-    rule.Separator = u""
-    rules = List[DB.TableCellCombinedParameterData]()
-    rules.Add(rule)
-    return rules
-
-
-def batch_pdf_options(s, background=False):
-    o = pdf_options(s)
-    o.Combine = False                       # one file per sheet...
-    o.SetNamingRule(sheet_number_rule())    # ...named by its sheet number
-    if background:
-        o.SetExportInBackground(True)
-    return o
-
-
-def file_ready(path):
-    """True when nothing else (Revit's PDF writer) still has the file open."""
-    try:
-        File.Open(path, FileMode.Open, FileAccess.Read, getattr(FileShare, "None")).Close()
-        return True
-    except Exception:
-        return False
-
-
-def move_into(src, target):
-    """Move a finished PDF from the temp folder to its real name and folder."""
-    dst = os.path.join(target["folder"], target["name"] + u".pdf")
-    _clear(dst)
-    shutil.move(src, dst)
-    return dst
-
-
-def _stage_pdfs(stage):
-    try:
-        return [f for f in os.listdir(stage) if f.lower().endswith(u".pdf")]
-    except Exception:
-        return []
-
-
-def start_background_pdf(doc, stage, targets, s):
-    """Hand all these sheets to Revit's background PDF process. Returns at once;
-    a BackgroundCollector picks the files up as they arrive."""
-    ids = List[DB.ElementId]()
-    for t in targets:
-        ids.Add(t["item"].el.Id)
-    opts = batch_pdf_options(s, background=True)
-    try:
-        doc.Export(stage, ids, opts)
-    finally:
-        _dispose(opts)
-
-
-class BackgroundCollector(object):
-    """Watches the temp folder once a second while Revit's background process
-    writes the PDFs. A file is taken when its size stopped changing and nothing
-    has it open; it is matched to its sheet, renamed and moved, and the window
-    is told (on_file). on_done is called once at the end."""
-
-    def __init__(self, app, stage, targets, on_file, on_done, on_tick=None):
-        self.app = app
-        self.stage = stage
-        self.pending = dict((t["key"], t) for t in targets)
-        self.on_file = on_file
-        self.on_done = on_done
-        self.on_tick = on_tick              # (pending keys, seconds since last arrival)
-        self.sizes = {}
-        self.last = time.time()             # last arrival (or the start)
-        self.exported_at = None             # when Revit said the export ended
-        self.done = False
-        self.aborted = False
-        self._handler = None
-        self.timer = DispatcherTimer()
-        self.timer.Interval = TimeSpan.FromSeconds(1)
-        self.timer.Tick += System.EventHandler(self._tick)
-
-    def start(self):
-        try:
-            # ONE delegate object, so -= later removes exactly this handler
-            from Autodesk.Revit.DB.Events import FileExportedEventArgs
-            self._handler = System.EventHandler[FileExportedEventArgs](self._on_exported)
-            self.app.FileExported += self._handler      # Revit 2025+: BackgroundOperation
-        except Exception:
-            self._handler = None
-        self.timer.Start()
-
-    def _on_exported(self, sender, args):
-        try:
-            if not self.done and getattr(args, "BackgroundOperation", False):
-                self.exported_at = time.time()
-        except Exception:
-            pass
-
-    def _tick(self, sender, args):
-        try:
-            self._poll()
-        except Exception as ex:
-            self.finish(u"collecting stopped: {0}".format(friendly_error(ex)))
-
-    def _poll(self):
-        if self.done:
-            return
-        for f in _stage_pdfs(self.stage):
-            path = os.path.join(self.stage, f)
-            try:
-                size = os.path.getsize(path)
-            except Exception:
-                continue
-            before = self.sizes.get(f)
-            self.sizes[f] = size
-            if size == 0 or before != size or not file_ready(path):
-                continue                    # still being written
-            key = core.match_file(os.path.splitext(f)[0], list(self.pending))
-            if key is None:
-                continue
-            t = self.pending.pop(key)
-            now = time.time()
-            seconds, self.last = now - self.last, now
-            try:
-                move_into(path, t)
-                self.on_file(t, True, u"", seconds)
-            except Exception as ex:
-                self.on_file(t, False, friendly_error(ex), seconds)
-        if not self.pending:
-            return self.finish()
-        quiet = time.time() - self.last
-        if self.on_tick is not None:
-            self.on_tick(self.pending, quiet)
-        if self.exported_at is not None and time.time() - self.exported_at > BG_GRACE_SECONDS \
-                and quiet > BG_GRACE_SECONDS:
-            return self.finish(u"Revit's background export ended without this sheet")
-
-    def finish(self, reason=None):
-        if self.done:
-            return
-        self.done = True
-        self.timer.Stop()
-        if self._handler is not None:
-            try:
-                self.app.FileExported -= self._handler
-            except Exception:
-                pass                        # harmless: the handler checks self.done
-        for t in list(self.pending.values()):
-            self.on_file(t, False, reason or u"not written", None)
-        self.pending.clear()
-        self.on_done()
-
-    def abort(self):
-        self.aborted = True
-        self.finish(u"stopped")
-
-
 def say(message, sub=None):
     """Message box usable from the modeless window (Revit's TaskDialog needs
     an API context; pyRevit's WPF alert doesn't)."""
@@ -717,8 +543,6 @@ class ExportWindow(object):
             f("CmbColor").Items.Add(label)
         for dpi in core.CHOICES["pdf_dpi"]:
             f("CmbDpi").Items.Add(u"{0}".format(dpi))
-        if not background_supported():          # Revit 2024: no background export
-            f("BackgroundPanel").Visibility = Visibility.Collapsed
         f("CmbSetup").Items.Add(NO_SETUP)
         for name in self.setups:
             f("CmbSetup").Items.Add(name)
@@ -1110,7 +934,6 @@ class ExportWindow(object):
         f = self.f
         f("TxtCombinedName").IsEnabled = bool(f("RbCombine").IsChecked)
         f("CmbGroupBy").IsEnabled = bool(f("RbGroup").IsChecked)
-        f("ChkBackground").IsEnabled = bool(f("RbSeparate").IsChecked)
 
 
     def browse(self):
@@ -1154,7 +977,6 @@ class ExportWindow(object):
         s["pdf_quality"] = f("CmbQuality").SelectedItem or "High"
         s["pdf_color"] = COLOR_LABELS[max(0, f("CmbColor").SelectedIndex)][0]
         s["pdf_dpi"] = int(f("CmbDpi").SelectedItem or 300)
-        s["pdf_background"] = bool(f("ChkBackground").IsChecked)
         for key, name in self.PDF_CHECKS:
             s[key] = bool(f(name).IsChecked)
 
@@ -1216,7 +1038,6 @@ class ExportWindow(object):
             f("CmbQuality").SelectedItem = s["pdf_quality"]
             f("CmbColor").SelectedIndex = [k for k, _ in COLOR_LABELS].index(s["pdf_color"])
             f("CmbDpi").SelectedItem = u"{0}".format(s["pdf_dpi"])
-            f("ChkBackground").IsChecked = s["pdf_background"]
             for key, name in self.PDF_CHECKS:
                 f(name).IsChecked = s[key]
 
@@ -1370,24 +1191,10 @@ class ExportWindow(object):
             return u"Choose the folder to save to."
         return None
 
-    def pick_engine(self, s, pairs):
-        """"background" when the checkbox is on and it can be used, else
-        "per_sheet" - plus why, when the checkbox couldn't be honoured."""
-        if not s["pdf_background"] or s["pdf_output"] != "separate":
-            return "per_sheet", None
-        if self.mode != "sheets":
-            return "per_sheet", u"Background export is for sheets; views were exported one by one."
-        if not background_supported():
-            return "per_sheet", u"Revit's background PDF export needs Revit 2025 or newer."
-        if core.duplicate_keys([p[1].number for p in pairs]):
-            return "per_sheet", u"Some sheet numbers only differ by punctuation, so they were exported one by one."
-        return "background", None
-
     def build_jobs(self, s, rows):
-        """Job dicts, in the order they run. kind: "file" (one call, one file)
-        or "background" (Revit 2025+ background process, many files).
-        files = how many files the job produces. Always run sheet by sheet
-        (each sheet's PDF, then its DWG) - see export_core.order_jobs."""
+        """Job dicts, in the order they run - each is ONE Revit export call
+        writing ONE file. Always sheet by sheet (each sheet's PDF, then its
+        DWG) - see export_core.order_jobs."""
         jobs = []
         taken = set()
         items = [self.by_key[self.mode][r["Id"]] for r in rows]
@@ -1399,30 +1206,17 @@ class ExportWindow(object):
             return core.unique_name(folder, core.sanitize(base, replace_char=rc), ext,
                                     s["overwrite"], taken)
 
-        def job(fmt, job_rows, name, run, kind="file", files=1):
-            single = kind == "file" and len(job_rows) == 1
+        def job(fmt, job_rows, name, run):
             jobs.append({"fmt": fmt, "rows": job_rows, "name": name, "run": run,
-                         "kind": kind, "files": files,
-                         "rows_key": job_rows[0]["Id"] if single else None})
+                         "rows_key": job_rows[0]["Id"] if len(job_rows) == 1 else None})
 
         if "pdf" in s["formats"]:
             folder = core.format_folder(s["folder"], "pdf", s["subfolders"])
             if s["pdf_output"] == "separate":
-                engine, note = self.pick_engine(s, pairs)
-                self.run_notes = [note] if note else []
-                if engine == "per_sheet":
-                    for row, item in pairs:
-                        name = name_for("pdf", u".pdf", row["FileName"])
-                        job("pdf", [row], name,
-                            self._job(export_pdf, self.doc, folder, name, [item], s))
-                else:
-                    targets = [{"key": item.number, "row": row, "item": item, "folder": folder,
-                                "name": name_for("pdf", u".pdf", row["FileName"])}
-                               for row, item in pairs]
-                    job("pdf", rows, u"{0} sheets in Revit's background".format(len(targets)),
-                        lambda t=targets: start_background_pdf(self.doc, self.run["stage"], t, s),
-                        "background", len(targets))
-                    jobs[-1]["targets"] = targets
+                for row, item in pairs:
+                    name = name_for("pdf", u".pdf", row["FileName"])
+                    job("pdf", [row], name,
+                        self._job(export_pdf, self.doc, folder, name, [item], s))
             elif s["pdf_output"] == "combine":
                 base = core.expand(s["pdf_combined_name"],
                                    lambda t: self.resolver.value(items[0], t), u"Combined", rc)
@@ -1472,20 +1266,11 @@ class ExportWindow(object):
         self.store["last"] = s
         self._save_store()
 
-        self.run_notes = []
         try:
             jobs = self.build_jobs(s, rows)
         except Exception as ex:
             say(u"The export settings were not accepted", friendly_error(ex))
             return
-        stage = None
-        if any(j["kind"] != "file" for j in jobs):
-            try:
-                core.clean_stages()
-                stage = core.new_stage(datetime.datetime.now())
-            except Exception as ex:
-                say(u"The local temp folder could not be created", friendly_error(ex))
-                return
 
         # every ticked row waits for each chosen format; the rest show a dash
         self.suppress[0] = True
@@ -1500,16 +1285,14 @@ class ExportWindow(object):
             self.suppress[0] = False
         self.update_format_columns()
 
-        total_files = sum(j["files"] for j in jobs)
         bar = self.f("Progress")
-        bar.Maximum = max(1, total_files)
+        bar.Maximum = max(1, len(jobs))
         bar.Value = 0
         self.stop[0] = False
         self.run = {"s": s, "jobs": jobs, "index": 0, "done": 0, "failed": 0,
-                    "files": total_files, "failures": [], "timings": [],
+                    "files": len(jobs), "failures": [], "timings": [],
                     "started": datetime.datetime.now(), "clock": time.time(),
-                    "stage": stage, "bg": None, "notes": list(self.run_notes),
-                    "row_order": [row["Id"] for row in rows]}
+                    "notes": []}
         self._set_busy(True)
         self._show_next()
         self.handler.step = self._export_step
@@ -1524,8 +1307,7 @@ class ExportWindow(object):
         r = self.run
         if r["index"] < len(r["jobs"]):
             j = r["jobs"][r["index"]]
-            if j["kind"] == "file":
-                self._busy(j["rows"], j["fmt"])
+            self._busy(j["rows"], j["fmt"])
             self.f("ResultText").Text = u"Job {0} of {1}:  {2}  {3}".format(
                 r["index"] + 1, len(r["jobs"]), core.FORMAT_LABELS[j["fmt"]], j["name"])
 
@@ -1562,126 +1344,32 @@ class ExportWindow(object):
         if r is None:
             return
         if self.stop[0] or r["index"] >= len(r["jobs"]):
-            return self._end_jobs()
+            return self._finish()
         if not self.doc.IsValidObject:
             r["failures"].append(u"The model was closed - export stopped.")
-            return self._end_jobs()
+            return self._finish()
 
         j = r["jobs"][r["index"]]
         fmt, job_rows, name = j["fmt"], j["rows"], j["name"]
         clock = time.time()             # time only the Revit export
         try:
             j["run"]()
-            seconds = time.time() - clock
-            if j["kind"] == "file":
-                self._record(fmt, job_rows, name, True, seconds=seconds,
-                             detail=u"combined" if len(job_rows) > 1 else u"")
-            else:                       # background: files arrive later
-                r["timings"].append({"fmt": core.FORMAT_LABELS[fmt],
-                                     "name": u"start: " + name, "count": len(job_rows),
-                                     "seconds": seconds, "ok": True})
-                r["bg_targets"] = j["targets"]
-                self._set_progress(job_rows, fmt, u"wait", u"queued",
-                                   u"Waiting for Revit's background PDF process")
-                r["bg"] = BackgroundCollector(self.doc.Application, r["stage"], j["targets"],
-                                              self._bg_file, self._bg_done, self._bg_tick)
-                r["bg"].start()
-                self.f("ResultText").Text = u"Revit is writing {0} PDFs in the background...".format(
-                    len(job_rows))
+            self._record(fmt, job_rows, name, True, seconds=time.time() - clock,
+                         detail=u"combined" if len(job_rows) > 1 else u"")
         except Exception as ex:
-            seconds = time.time() - clock
-            reason = friendly_error(ex)
-            if j["kind"] == "file":
-                self._record(fmt, job_rows, name, False, reason, seconds)
-            elif j["kind"] == "background":
-                self._background_fallback(j, reason)
-            else:
-                for row in job_rows:
-                    self._record(fmt, [row], name, False, reason)
+            self._record(fmt, job_rows, name, False, friendly_error(ex), time.time() - clock)
         r["index"] += 1
 
         if r["index"] < len(r["jobs"]) and not self.stop[0]:
             self._show_next()
             self.ext_event.Raise()      # next job in a NEW event, after Revit idles
         else:
-            self._end_jobs()
-
-    def _background_fallback(self, j, reason):
-        """Revit refused the background export - usually because its background
-        process is still busy with an earlier batch (one that was stopped keeps
-        running until it's done). Export these sheets one by one instead of
-        failing them all, in the same sheet-by-sheet order as a normal run."""
-        r = self.run
-        s = r["s"]
-        r["notes"].append(
-            u"Revit's background export couldn't start ({0}). This usually means an "
-            u"earlier background export is still running - restart Revit to end it. "
-            u"These PDFs were exported one by one instead.".format(reason))
-        new = []
-        for t in j["targets"]:
-            new.append({"fmt": "pdf", "rows": [t["row"]], "name": t["name"], "kind": "file",
-                        "files": 1, "rows_key": t["row"]["Id"],
-                        "run": self._job(export_pdf, self.doc, t["folder"], t["name"],
-                                         [t["item"]], s)})
-        self._set_progress(j["rows"], "pdf", u"wait", u"waiting")
-        rest = core.order_jobs(new + r["jobs"][r["index"] + 1:], r["row_order"])
-        r["jobs"] = r["jobs"][:r["index"] + 1] + rest
-
-    def _end_jobs(self):
-        """No more jobs to start: finish now, or once the background PDFs are in."""
-        r = self.run
-        if r is None:
-            return
-        bg = r.get("bg")
-        if bg is not None and not bg.done:
-            if self.stop[0]:
-                r["notes"].append(
-                    u"Revit's background process keeps working on the stopped PDFs until "
-                    u"it's done, and won't take a new background export meanwhile. "
-                    u"Restart Revit to end it sooner.")
-                bg.abort()              # calls _bg_done -> _finish
-            else:
-                self.f("ResultText").Text = u"Waiting for Revit's background PDFs  ({0} of {1} files done)".format(
-                    r["done"] + r["failed"], r["files"])
-            return
-        self._finish()
-
-    def _bg_file(self, target, ok, reason, seconds):
-        """BackgroundCollector: one PDF arrived (or failed)."""
-        if self.run is None:
-            return
-        self._record("pdf", [target["row"]], target["name"], ok, reason, seconds,
-                     count=1, detail=u"background")
-        self.f("ResultText").Text = u"Background PDFs: {0} of {1} files done".format(
-            self.run["done"] + self.run["failed"], self.run["files"])
-
-    def _bg_tick(self, pending, seconds):
-        """Every second while background PDFs are pending: the next one in
-        sheet order gets the amber bar and a live timer (the window isn't
-        blocked here, unlike during a normal export)."""
-        r = self.run
-        if r is None:
-            return
-        for t in r.get("bg_targets", []):
-            if t["key"] in pending:
-                self._busy([t["row"]], "pdf", core.fmt_seconds(seconds))
-                return
-
-    def _bg_done(self):
-        """BackgroundCollector finished; end the run if the other jobs are done too."""
-        r = self.run
-        if r is None:
-            return
-        if r["index"] >= len(r["jobs"]) or self.stop[0]:
             self._finish()
 
     def request_stop(self):
         self.stop[0] = True
         self.f("BtnStop").IsEnabled = False
         self.f("ResultText").Text = u"Stopping after the current file..."
-        r = self.run
-        if r is not None and r["index"] >= len(r["jobs"]):
-            self._end_jobs()            # only background PDFs left: stop collecting now
 
     def _finish(self):
         """End of the run (all done, stopped or model closed): summary, log, folder."""
@@ -1689,11 +1377,6 @@ class ExportWindow(object):
         if r is None:
             self._set_busy(False)
             return
-        bg = r.get("bg")
-        if bg is not None and not bg.done:
-            bg.abort()                  # re-enters _finish through _bg_done
-            if self.run is None:
-                return
         self.run = None
         self.handler.step = None
         self._set_busy(False)
@@ -1716,7 +1399,7 @@ class ExportWindow(object):
         if skipped:
             summary += u", {0} skipped (stopped)".format(skipped)
         summary += u"  in {0}".format(core.fmt_seconds(total))
-        slow = core.slowest([t for t in r["timings"] if not t["name"].startswith(u"start: ")], 1)
+        slow = core.slowest(r["timings"], 1)
         if slow:
             summary += u"   |   slowest: {0} {1} ({2})".format(
                 slow[0]["fmt"], slow[0]["name"], core.fmt_seconds(slow[0]["seconds"]))
@@ -1724,10 +1407,6 @@ class ExportWindow(object):
             summary += u"   |   " + note
         self.f("ResultText").Text = summary
         self._write_log(s, r["timings"], total, r["started"], r["notes"])
-        if r["stage"] and not (bg is not None and bg.aborted):
-            # after a Stop, Revit's background process may still be writing there;
-            # clean_stages() removes that folder on a later run instead
-            shutil.rmtree(r["stage"], ignore_errors=True)
         if failures:
             lines = core.collapse_failures(failures)
             say(u"{0} of {1} files failed".format(failed, r["files"]),
@@ -1746,10 +1425,7 @@ class ExportWindow(object):
             return
         by_fmt = {}
         for t in timings:
-            if not t["name"].startswith(u"start: "):
-                by_fmt.setdefault(t["fmt"], []).append(t["seconds"])
-        engine = (u"Revit background export" if s["pdf_background"]
-                  else u"one Revit call per sheet")
+            by_fmt.setdefault(t["fmt"], []).append(t["seconds"])
         averages = u", ".join(u"{0} {1} avg over {2}".format(
             fmt, core.fmt_seconds(sum(v) / len(v)), len(v)) for fmt, v in sorted(by_fmt.items()))
         header = [u"Model: {0}".format(self.resolver.model),
@@ -1759,7 +1435,6 @@ class ExportWindow(object):
                   u"PDF: {0} DPI, {1}, raster quality {2}, {3}".format(
                       s["pdf_dpi"], u"raster" if s["pdf_raster"] else u"vector",
                       s["pdf_quality"], s["pdf_output"]),
-                  u"PDF engine: {0}".format(engine),
                   u"Folder: {0}".format(s["folder"])] + [u"Note: " + n for n in notes]
         path = os.path.join(core.LOG_DIR, core.log_name(self.resolver.model, started))
         try:
