@@ -363,6 +363,32 @@ def insert_resets(jobs, make_reset):
     return out
 
 
+def collapse_failures(failures, repeat=3):
+    """Lines for the 'files failed' message. failures: (format, file, reason)
+    tuples or plain text. A reason shared by `repeat` or more files becomes
+    one line with a count, instead of the same line over and over."""
+    counts, order, lines = {}, [], []
+    for f in failures:
+        if isinstance(f, tuple):
+            key = (f[0], f[2])
+            if key not in counts:
+                counts[key] = []
+                order.append(key)
+            counts[key].append(f[1])
+        else:
+            order.append(to_text(f))
+    for key in order:
+        if not isinstance(key, tuple):
+            lines.append(key)
+            continue
+        names = counts[key]
+        if len(names) >= repeat:
+            lines.append(u"{0}  {1} files:  {2}".format(key[0], len(names), key[1]))
+        else:
+            lines.extend(u"{0}  {1}:  {2}".format(key[0], n, key[1]) for n in names)
+    return lines
+
+
 def group_rows(rows, key_of):
     """[(group value, [rows])] in first-seen order. Empty values share one
     group named "(no value)"."""
