@@ -30,7 +30,10 @@ every pyRevit Reload). No user interaction.
     Moves chosen B-Dare95 panels (e.g. Monitoring) into Revit's own tabs
     such as Collaborate. Before pyRevit rebuilds the ribbon on a Reload, the
     panels are sent back to the B-Dare95 tab so pyRevit can update and colour
-    them; on Revit's first idle moment they move out again.
+    them; on Revit's first idle moment they move out again. Only panels this
+    extension moved itself are sent back or counted as moved, so an SDC Tools
+    panel with the same title (when both extensions are loaded) is never
+    taken and never blocks a B-Dare95 panel from moving.
     Contextual panels (shown only while something is selected, optionally
     only for chosen categories) are supported but none are set right now.
 
@@ -512,6 +515,7 @@ def _b95_panel_mover(uiapp):
                                  if (title, 'Modify') not in panel_moves]
 
     env_key = 'BDARE95_CONTEXT_PANELS'
+    moved_key = 'BDARE95_MOVED_PANELS'  # panels this extension moved out
     state = {'done': False}
 
     def find_tab(name):
@@ -529,6 +533,68 @@ def _b95_panel_mover(uiapp):
                 return panel
         return None
 
+    # -- moved-panel bookkeeping --------------------------------------------
+    # SDC Tools has panels with the same titles (Modify Elements, Selection,
+    # Monitoring...). Matching by title alone made move_out() skip ours when
+    # SDC's panel was already in the Modify tab, and let send_home() pull
+    # SDC's panel into our tab. So only panel objects that move_out()
+    # recorded count as ours. The record lives in the AppDomain, which
+    # outlives a pyRevit Reload (pyRevit's envvars did not, see watch_selection).
+
+    def moved_record():
+        from System import AppDomain
+        from System.Collections import ArrayList
+        domain = AppDomain.CurrentDomain
+        record = domain.GetData(moved_key)
+        if record is None:
+            record = ArrayList()
+            domain.SetData(moved_key, record)
+        return record
+
+    def was_moved_by_us(panel):
+        for item in moved_record():
+            if Object.ReferenceEquals(item, panel):
+                return True
+        return False
+
+    def forget_moved(panel):
+        record = moved_record()
+        for i in range(record.Count - 1, -1, -1):
+            if Object.ReferenceEquals(record[i], panel):
+                record.RemoveAt(i)
+
+    def find_own_panel(tab, title):
+        """A panel with this title in a native tab that we moved there."""
+        for panel in tab.Panels:
+            if (panel.Source is not None and panel.Source.Title == title
+                    and was_moved_by_us(panel)):
+                return panel
+        return None
+
+    # SDC Tools keeps the same kind of record under this key
+    other_keys = ('SDC_MOVED_PANELS',)
+
+    def moved_by_other(panel):
+        from System import AppDomain
+        domain = AppDomain.CurrentDomain
+        for key in other_keys:
+            record = domain.GetData(key)
+            if record is None:
+                continue
+            for item in record:
+                if Object.ReferenceEquals(item, panel):
+                    return True
+        return False
+
+    def find_legacy_panel(tab, title):
+        """A panel moved by an older version of this file, before the record
+        existed: same title, and not one SDC Tools says it moved."""
+        for panel in tab.Panels:
+            if (panel.Source is not None and panel.Source.Title == title
+                    and not moved_by_other(panel)):
+                return panel
+        return None
+
     # -- moving panels ------------------------------------------------------
 
     def send_home():
@@ -538,7 +604,20 @@ def _b95_panel_mover(uiapp):
         source = find_tab(TAB_NAME)
         if source is None:
             return
-        for panel_title, target_name in panel_moves + retired_panels:
+        for panel_title, target_name in panel_moves:
+            target = find_tab(target_name)
+            if target is None:
+                continue
+            panel = (find_own_panel(target, panel_title)
+                     or find_legacy_panel(target, panel_title))
+            if panel is None:
+                continue
+            target.Panels.Remove(panel)
+            source.Panels.Add(panel)
+            forget_moved(panel)
+        # retired panels were moved by older versions, before the record
+        # existed; their B95-* titles are ours alone, so match by title
+        for panel_title, target_name in retired_panels:
             target = find_tab(target_name)
             if target is None:
                 continue
@@ -556,13 +635,14 @@ def _b95_panel_mover(uiapp):
             if panel_title in contextual_panels:
                 continue                 # placed by refresh(), see below
             target = find_tab(target_name)
-            if target is None or find_panel(target, panel_title) is not None:
+            if target is None or find_own_panel(target, panel_title) is not None:
                 continue
             panel = find_panel(source, panel_title)
             if panel is None:
                 continue
             source.Panels.Remove(panel)
             target.Panels.Add(panel)
+            moved_record().Add(panel)
 
     # -- contextual visibility ---------------------------------------------
 
