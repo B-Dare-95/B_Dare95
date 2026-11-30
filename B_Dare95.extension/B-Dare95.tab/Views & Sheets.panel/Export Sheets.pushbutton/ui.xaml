@@ -495,6 +495,10 @@
               <TextBlock Text="PDF engine" Style="{StaticResource Cap}"/>
               <ComboBox x:Name="CmbEngine" ToolTip="Revit's own PDF export, or the free PDF24 printer: Revit hands each sheet over in seconds and PDF24 makes the PDF outside Revit, with the settings on this tab."/>
               <TextBlock x:Name="TxtEngineHint" Style="{StaticResource Sub}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+              <StackPanel x:Name="Pdf24Panel" Margin="0,8,0,0" Visibility="Collapsed">
+                <TextBlock Text="Paper size (PDF24)" Style="{StaticResource Sub}" FontSize="11" Margin="0,0,0,3"/>
+                <ComboBox x:Name="CmbPdf24Paper" ToolTip="PDF24's paper sizes. 'Match each sheet's title block' picks the paper with the same size as each title block; a size picked here is used for every sheet. Orientation always follows the sheet."/>
+              </StackPanel>
 
               <TextBlock Text="Output" Style="{StaticResource Cap}"/>
               <RadioButton x:Name="RbSeparate" GroupName="PdfOut" Content="One PDF per sheet / view" IsChecked="True"/>

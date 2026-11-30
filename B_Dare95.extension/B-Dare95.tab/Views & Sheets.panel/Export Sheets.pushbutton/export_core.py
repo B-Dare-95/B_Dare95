@@ -85,6 +85,7 @@ DEFAULTS = {
     "open_folder": True,
     # PDF
     "pdf_engine": "export",              # export | pdf24 (see ENGINES)
+    "pdf24_paper": u"",                  # "" = match each title block, else a PDF24 paper name
     "pdf_output": "separate",            # separate | combine | group
     "pdf_combined_name": PATTERN_COMBINED,
     "pdf_group_by": u"",
@@ -138,8 +139,9 @@ CHOICES = {
 # in seconds; PDF24 makes the PDF in its own program, outside Revit.
 ENGINES = ("export", "pdf24")
 ENGINE_LABELS = {"export": u"Revit PDF export",
-                 "pdf24": u"Fast - print with PDF24"}
+                 "pdf24": u"PDF24"}
 PDF24_PRINTER = u"PDF24"
+PAPER_AUTO = u"Match each sheet's title block"
 
 
 def printing(s, mode):

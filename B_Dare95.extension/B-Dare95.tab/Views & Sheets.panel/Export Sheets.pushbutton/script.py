@@ -567,53 +567,76 @@ def pdf24_autosave_off():
 
 
 # --- Export Sheets' PDF settings -> Revit's print settings ---
-def apply_print_settings(doc, pm, s, paper, landscape):
-    """The PDF tab's settings on Revit's <In-Session> print setting (memory
-    only, never saved to the model). If this Revit wants a transaction to
-    change print settings, it is retried inside one."""
-    def _set():
-        setup = pm.PrintSetup
-        setup.CurrentPrintSetting = setup.InSession
-        p = setup.InSession.PrintParameters
-        p.PaperSize = paper
-        p.PageOrientation = (DB.PageOrientationType.Landscape if landscape
-                             else DB.PageOrientationType.Portrait)
-        if s["pdf_placement"] == "offset":
-            p.PaperPlacement = DB.PaperPlacementType.LowerLeft
-            p.MarginType = DB.MarginType.UserDefined
-            p.OriginOffsetX = bd.mm_to_ft(s["pdf_offset_x"])     # API stores feet
-            p.OriginOffsetY = bd.mm_to_ft(s["pdf_offset_y"])
-        else:
-            p.PaperPlacement = DB.PaperPlacementType.Center
-        if s["pdf_zoom"] == "zoom":
-            p.ZoomType = DB.ZoomType.Zoom
-            p.Zoom = int(s["pdf_zoom_pct"])
-        else:
-            p.ZoomType = DB.ZoomType.FitToPage
-        p.HiddenLineViews = (DB.HiddenLineViewsType.RasterProcessing if s["pdf_raster"]
-                             else DB.HiddenLineViewsType.VectorProcessing)
-        p.RasterQuality = getattr(DB.RasterQualityType, s["pdf_quality"])
-        p.ColorDepth = getattr(DB.ColorDepthType, s["pdf_color"])
-        p.ViewLinksinBlue = bool(s["pdf_links_blue"])
-        p.HideReforWorkPlanes = bool(s["pdf_hide_ref"])
-        p.HideUnreferencedViewTags = bool(s["pdf_hide_tags"])
-        p.HideScopeBoxes = bool(s["pdf_hide_scope"])
-        p.HideCropBoundaries = bool(s["pdf_hide_crop"])
-        p.ReplaceHalftoneWithThinLines = bool(s["pdf_halftone"])
-        p.MaskCoincidentLines = bool(s["pdf_mask"])
+TEMP_SETTING = u"B_Dare95 Export Sheets (temporary)"
 
+
+def find_print_setting(doc, name):
+    for setting in DB.FilteredElementCollector(doc).OfClass(DB.PrintSetting):
+        if setting.Name == name:
+            return setting
+    return None
+
+
+def _fill_print_parameters(p, s, paper, landscape):
+    p.PaperSize = paper
+    p.PageOrientation = (DB.PageOrientationType.Landscape if landscape
+                         else DB.PageOrientationType.Portrait)
+    if s["pdf_placement"] == "offset":
+        p.PaperPlacement = DB.PaperPlacementType.LowerLeft
+        p.MarginType = DB.MarginType.UserDefined
+        p.OriginOffsetX = bd.mm_to_ft(s["pdf_offset_x"])     # API stores feet
+        p.OriginOffsetY = bd.mm_to_ft(s["pdf_offset_y"])
+    else:
+        p.PaperPlacement = DB.PaperPlacementType.Center
+    if s["pdf_zoom"] == "zoom":
+        p.ZoomType = DB.ZoomType.Zoom
+        p.Zoom = int(s["pdf_zoom_pct"])
+    else:
+        p.ZoomType = DB.ZoomType.FitToPage
+    p.HiddenLineViews = (DB.HiddenLineViewsType.RasterProcessing if s["pdf_raster"]
+                         else DB.HiddenLineViewsType.VectorProcessing)
+    p.RasterQuality = getattr(DB.RasterQualityType, s["pdf_quality"])
+    p.ColorDepth = getattr(DB.ColorDepthType, s["pdf_color"])
+    p.ViewLinksinBlue = bool(s["pdf_links_blue"])
+    p.HideReforWorkPlanes = bool(s["pdf_hide_ref"])
+    p.HideUnreferencedViewTags = bool(s["pdf_hide_tags"])
+    p.HideScopeBoxes = bool(s["pdf_hide_scope"])
+    p.HideCropBoundaries = bool(s["pdf_hide_crop"])
+    p.ReplaceHalftoneWithThinLines = bool(s["pdf_halftone"])
+    p.MaskCoincidentLines = bool(s["pdf_mask"])
+
+
+def apply_print_settings(doc, pm, s, paper, landscape):
+    """The PDF tab's settings (and this sheet's paper) as Revit's current
+    print setup.
+
+    Changes made only to Revit's <In-Session> setup never reached PDF24 (it
+    printed everything on its default Letter). So they are saved as a named
+    print setup and made current - what Revit's Print Setup dialog does -
+    the way OZ-PILOT does it. Pdf24Route.finish() deletes it again."""
+    t = DB.Transaction(doc, u"B_Dare95 print setup")
+    t.Start()
     try:
-        _set()
-    except Exception:
-        t = DB.Transaction(doc, u"B_Dare95 print settings")
-        t.Start()
+        setup = pm.PrintSetup
+        named = find_print_setting(doc, TEMP_SETTING)
+        if named is None:
+            setup.CurrentPrintSetting = setup.InSession
+            _fill_print_parameters(setup.CurrentPrintSetting.PrintParameters, s, paper, landscape)
+            setup.SaveAs(TEMP_SETTING)
+            named = find_print_setting(doc, TEMP_SETTING)
+            if named is None:
+                raise Exception(u"Revit did not save the print setup")
+        setup.CurrentPrintSetting = named
+        _fill_print_parameters(setup.CurrentPrintSetting.PrintParameters, s, paper, landscape)
         try:
-            _set()
-            t.Commit()
+            setup.Save()
         except Exception:
-            if t.HasStarted() and not t.HasEnded():
-                t.RollBack()
-            raise
+            pass            # "not changed": same paper as the previous sheet
+        t.Commit()
+    except Exception:
+        if t.HasStarted() and not t.HasEnded():
+            t.RollBack()
+        raise
 
 
 class Pdf24Route(object):
@@ -639,9 +662,12 @@ class Pdf24Route(object):
         self.broken = None          # PDF24 isn't saving: reason
 
     def start(self):
-        pm = self.doc.PrintManager
+        # ONE PrintManager for the whole run: doc.PrintManager hands out a new
+        # one each time, and paper sizes from one weren't honoured by another
+        pm = self.pm = self.doc.PrintManager
+        current = pm.PrintSetup.CurrentPrintSetting
         self.original = {"printer": pm.PrinterName, "to_file": pm.PrintToFile,
-                         "setting": pm.PrintSetup.CurrentPrintSetting}
+                         "setting_id": getattr(current, "Id", None)}   # None = <In-Session>
         self.started = True                 # from here on finish() restores
         pm.SelectNewPrintDriver(core.PDF24_PRINTER)
         revit = dict((p.Name, p) for p in pm.PaperSizes)
@@ -658,12 +684,18 @@ class Pdf24Route(object):
             raise Exception(u"skipped - {0}".format(self.broken))
         if not self.started:
             self.start()
-        pm = self.doc.PrintManager
+        pm = self.pm
         w, h = sheet_size_mm(item.el, block)
-        match = core.match_paper(w, h, self.papers)
-        if match is None:
-            raise Exception(u"PDF24 has no {0:.0f} x {1:.0f} mm paper - add it as a custom "
-                            u"size in PDF24's printer preferences".format(min(w, h), max(w, h)))
+        if s["pdf24_paper"]:
+            # the paper picked on the PDF tab; orientation follows the sheet
+            if s["pdf24_paper"] not in self.revit_papers:
+                raise Exception(u"PDF24 has no paper called '{0}'".format(s["pdf24_paper"]))
+            match = (s["pdf24_paper"], w > h)
+        else:
+            match = core.match_paper(w, h, self.papers)
+            if match is None:
+                raise Exception(u"PDF24 has no {0:.0f} x {1:.0f} mm paper - pick a paper size "
+                                u"on the PDF tab".format(min(w, h), max(w, h)))
         apply_print_settings(self.doc, pm, s, self.revit_papers[match[0]], match[1])
         pm.PrintRange = DB.PrintRange.Current
         if not pm.PrintToFile:              # PDF24 is a "virtual" printer: required
@@ -729,16 +761,35 @@ class Pdf24Route(object):
             return
         self.started = False
         pdf24_autosave_off()
-        pm = self.doc.PrintManager
+        pm = self.pm
         o = self.original
         for step in (lambda: pm.SelectNewPrintDriver(o["printer"]),
-                     lambda: setattr(pm.PrintSetup, "CurrentPrintSetting", o["setting"]),
+                     self._restore_setting,
                      lambda: pm.PrintToFile != o["to_file"] and setattr(pm, "PrintToFile", o["to_file"]),
                      lambda: pm.Apply()):
             try:
                 step()
             except Exception:
                 pass
+
+    def _restore_setting(self):
+        """Delete the temporary print setup and make the user's one current."""
+        t = DB.Transaction(self.doc, u"B_Dare95 print setup")
+        t.Start()
+        try:
+            setup = self.pm.PrintSetup
+            named = find_print_setting(self.doc, TEMP_SETTING)
+            if named is not None:
+                setup.CurrentPrintSetting = named
+                setup.Delete()              # In-Session becomes current
+            sid = self.original["setting_id"]
+            old = self.doc.GetElement(sid) if sid is not None else None
+            setup.CurrentPrintSetting = old if old is not None else setup.InSession
+            t.Commit()
+        except Exception:
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
+            raise
         if not core.pdfs_in(core.PDF24_STAGING):
             shutil.rmtree(core.PDF24_STAGING, True)     # keep it if PDFs were left behind
 
@@ -796,6 +847,8 @@ class ExportWindow(object):
     def __init__(self, doc, items, store, handler, ext_event):
         self.handler = handler          # runs one export per ExternalEvent
         self.pdf24_ok = core.PDF24_PRINTER in installed_printers()
+        self.pdf24_papers = ([n for n, _, _ in printer_papers(core.PDF24_PRINTER)]
+                             if self.pdf24_ok else [])
         self.route = None               # Pdf24Route while a PDF24 run is going
         self.timer = None               # collects PDF24's PDFs between Revit jobs
         self.ext_event = ext_event
@@ -858,6 +911,9 @@ class ExportWindow(object):
             f("CmbDpi").Items.Add(u"{0}".format(dpi))
         for engine in core.ENGINES:
             f("CmbEngine").Items.Add(core.ENGINE_LABELS[engine])
+        f("CmbPdf24Paper").Items.Add(core.PAPER_AUTO)
+        for name in self.pdf24_papers:
+            f("CmbPdf24Paper").Items.Add(name)
         f("CmbSetup").Items.Add(NO_SETUP)
         for name in self.setups:
             f("CmbSetup").Items.Add(name)
@@ -1262,14 +1318,16 @@ class ExportWindow(object):
             hint = (u"PDF24 isn't installed on this PC - install the free PDF24 Creator "
                     u"(tools.pdf24.org). Until then Revit's PDF export is used.")
         else:
-            hint = (u"Each sheet is printed to PDF24 with the settings below; paper size is "
-                    u"matched to each title block. PDF24 makes the PDFs outside Revit and "
+            hint = (u"Each sheet is printed to PDF24 with the settings below, on the paper "
+                    u"size chosen here. PDF24 makes the PDFs outside Revit and "
                     u"saves them straight to the folder. It is set to save automatically "
                     u"only during the export. Export DPI doesn't apply.")
             if self.mode != "sheets" or not f("RbSeparate").IsChecked:
                 hint += u" Combined / grouped PDFs and views still use Revit's PDF export."
         f("TxtEngineHint").Text = hint
         f("CmbDpi").IsEnabled = not (pdf24 and self.pdf24_ok)
+        f("Pdf24Panel").Visibility = (Visibility.Visible if pdf24 and self.pdf24_ok
+                                      else Visibility.Collapsed)
 
 
     def browse(self):
@@ -1299,6 +1357,8 @@ class ExportWindow(object):
         s["open_folder"] = bool(f("ChkOpenFolder").IsChecked)
 
         s["pdf_engine"] = self._engine()
+        paper = f("CmbPdf24Paper").SelectedItem
+        s["pdf24_paper"] = paper if paper and paper != core.PAPER_AUTO else u""
         s["pdf_output"] = ("combine" if f("RbCombine").IsChecked else
                            "group" if f("RbGroup").IsChecked else "separate")
         s["pdf_combined_name"] = f("TxtCombinedName").Text or core.PATTERN_COMBINED
@@ -1358,6 +1418,8 @@ class ExportWindow(object):
             f("ChkOpenFolder").IsChecked = s["open_folder"]
 
             f("CmbEngine").SelectedIndex = list(core.ENGINES).index(s["pdf_engine"])
+            f("CmbPdf24Paper").SelectedItem = (s["pdf24_paper"] if s["pdf24_paper"] in self.pdf24_papers
+                                               else core.PAPER_AUTO)
             f("RbSeparate").IsChecked = s["pdf_output"] == "separate"
             f("RbCombine").IsChecked = s["pdf_output"] == "combine"
             f("RbGroup").IsChecked = s["pdf_output"] == "group"
@@ -1859,7 +1921,8 @@ class ExportWindow(object):
                   u"Revit: {0}".format(bd.revit_version(self.doc)),
                   u"Total: {0}   ({1})".format(core.fmt_seconds(total), averages),
                   u"PDF engine: {0}".format(
-                      core.ENGINE_LABELS["pdf24"] + u" (Seconds = Revit's hand-over time)"
+                      u"{0}, paper {1} (Seconds = Revit's hand-over time)".format(
+                          core.ENGINE_LABELS["pdf24"], s["pdf24_paper"] or core.PAPER_AUTO)
                       if core.printing(s, self.mode) and self.pdf24_ok
                       else core.ENGINE_LABELS["export"]),
                   u"PDF: {0} DPI, {1}, raster quality {2}, {3}".format(
