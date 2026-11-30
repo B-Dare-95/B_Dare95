@@ -28,6 +28,7 @@ __persistentengine__ = True
 import datetime
 import os
 import re
+import shutil
 import sys
 import time
 
@@ -37,6 +38,11 @@ clr.AddReference("System.Data")
 clr.AddReference("PresentationCore")
 clr.AddReference("PresentationFramework")
 clr.AddReference("WindowsBase")
+clr.AddReference("System.Drawing")          # installed printers + their paper sizes
+try:
+    clr.AddReference("Microsoft.Win32.Registry")    # .NET 8 (Revit 2025+)
+except Exception:
+    pass                                            # .NET 4.8: part of mscorlib
 
 import System
 from System import Environment
@@ -49,6 +55,9 @@ from System.Windows.Controls import (TextBox, TextBlock, DockPanel, Dock,
                                      SelectionChangedEventHandler)
 from System.Windows.Input import Key, KeyEventHandler, MouseButtonEventHandler
 from System.Windows.Media import FontFamily
+from System.Windows.Threading import DispatcherTimer
+from System.Drawing.Printing import PrinterSettings
+from Microsoft.Win32 import Registry, RegistryValueKind
 
 from Autodesk.Revit import DB
 from Autodesk.Revit.UI import IExternalEventHandler, ExternalEvent
@@ -433,6 +442,307 @@ def export_dwg(doc, folder, name, item, s):
     return result
 
 
+# =============================================================================
+# PDF24 ENGINE  (like ProSheets / OZ-PILOT)
+# =============================================================================
+# Each sheet is printed to the free PDF24 printer. Revit only draws the sheet
+# and hands it over (seconds); PDF24 makes the PDF in its own program while
+# Revit carries on with the next job. For the run, PDF24 is switched to
+# "save automatically, no window" into a staging folder; a timer collects
+# each finished PDF and moves it to its real name. PDF24's own settings are
+# backed up first and put back afterwards (also after a crash).
+PDF24_FIRST_WAIT = 180          # s: no PDF at all by then -> PDF24 isn't auto-saving
+PDF24_WAIT = 600                # s: one sheet, counted from the last PDF that arrived
+PENDING = object()              # what a PDF24 job returns: its file comes later
+
+
+def installed_printers():
+    try:
+        return [u"{0}".format(p) for p in PrinterSettings.InstalledPrinters]
+    except Exception:
+        return []
+
+
+def printer_papers(name):
+    """[(paper name, width mm, height mm)] the Windows printer offers
+    (Windows gives hundredths of an inch)."""
+    out = []
+    try:
+        ps = PrinterSettings()
+        ps.PrinterName = name
+        for paper in ps.PaperSizes:
+            out.append((paper.PaperName, paper.Width * 0.254, paper.Height * 0.254))
+    except Exception:
+        pass
+    return out
+
+
+def sheet_size_mm(sheet, block):
+    """(width, height) of a sheet in mm: its title block's Sheet Width /
+    Height, else the sheet outline. Revit stores feet."""
+    if block is not None:
+        try:
+            w = block.get_Parameter(DB.BuiltInParameter.SHEET_WIDTH).AsDouble()
+            h = block.get_Parameter(DB.BuiltInParameter.SHEET_HEIGHT).AsDouble()
+            if w > 0 and h > 0:
+                return w * 304.8, h * 304.8
+        except Exception:
+            pass
+    box = sheet.Outline
+    return (box.Max.U - box.Min.U) * 304.8, (box.Max.V - box.Min.V) * 304.8
+
+
+# --- PDF24's settings: "save automatically" for the run, then put back ---
+PDF24_KEY = u"Software\\PDF24\\Services\\PDF"        # its "PDF24" printer, this user
+
+
+def _pdf24_port():
+    try:
+        key = Registry.LocalMachine.OpenSubKey(u"SOFTWARE\\PDF24\\Services\\PDF")
+        if key is not None:
+            port = key.GetValue(u"Port")
+            key.Close()
+            if port:
+                return u"{0}".format(port)
+    except Exception:
+        pass
+    return u"\\\\.\\pipe\\PDFPrint"
+
+
+def pdf24_autosave_on(folder):
+    """Make PDF24 save each print straight into folder with no window, the
+    way ProSheets / OZ-PILOT set it up. Its current settings are saved first
+    (core.PDF24_BACKUP) so they can always be put back."""
+    if os.path.exists(core.PDF24_BACKUP):
+        pdf24_autosave_off()                # a crashed run left it switched
+    backup = {"existed": False, "values": {}}
+    key = Registry.CurrentUser.OpenSubKey(PDF24_KEY)
+    if key is not None:
+        backup["existed"] = True
+        for name in key.GetValueNames():
+            backup["values"][name] = [u"{0}".format(key.GetValueKind(name)),
+                                      u"{0}".format(key.GetValue(name))]
+        key.Close()
+    core.save_json(core.PDF24_BACKUP, backup)
+    key = Registry.CurrentUser.CreateSubKey(PDF24_KEY)
+    try:
+        for name, value in ((u"Port", _pdf24_port()), (u"Handler", u"autoSave"),
+                            (u"AutoSaveDir", folder), (u"AutoSaveFilename", u"$fileName"),
+                            (u"AutoSaveFileCmd", u""), (u"FilenameErasements", u""),
+                            (u"ShellCmd", u"")):
+            key.SetValue(name, value, RegistryValueKind.String)
+        for name, value in ((u"AutoSaveOverwriteFile", 1), (u"AutoSaveShowProgress", 0),
+                            (u"AutoSaveUseFileChooser", 0), (u"AutoSaveUseFileCmd", 0),
+                            (u"AutoSaveOpenDir", 0), (u"LoadInCreatorIfOpen", 0)):
+            key.SetValue(name, System.Int32(value), RegistryValueKind.DWord)
+    finally:
+        key.Close()
+
+
+def pdf24_autosave_off():
+    """Put PDF24's settings back exactly as they were before the run."""
+    backup = core.load_json(core.PDF24_BACKUP)
+    if not isinstance(backup, dict):
+        return
+    try:
+        if not backup.get("existed"):
+            Registry.CurrentUser.DeleteSubKeyTree(PDF24_KEY, False)
+        else:
+            key = Registry.CurrentUser.CreateSubKey(PDF24_KEY)
+            try:
+                old = backup.get("values") or {}
+                for name in key.GetValueNames():
+                    if name not in old:
+                        key.DeleteValue(name, False)
+                for name, (kind, value) in old.items():
+                    kind = getattr(RegistryValueKind, kind, RegistryValueKind.String)
+                    if kind == RegistryValueKind.DWord:
+                        value = System.Int32(int(value))
+                    key.SetValue(name, value, kind)
+            finally:
+                key.Close()
+        os.remove(core.PDF24_BACKUP)
+    except Exception:
+        pass                # backup stays on disk; the next run retries
+
+
+# --- Export Sheets' PDF settings -> Revit's print settings ---
+def apply_print_settings(doc, pm, s, paper, landscape):
+    """The PDF tab's settings on Revit's <In-Session> print setting (memory
+    only, never saved to the model). If this Revit wants a transaction to
+    change print settings, it is retried inside one."""
+    def _set():
+        setup = pm.PrintSetup
+        setup.CurrentPrintSetting = setup.InSession
+        p = setup.InSession.PrintParameters
+        p.PaperSize = paper
+        p.PageOrientation = (DB.PageOrientationType.Landscape if landscape
+                             else DB.PageOrientationType.Portrait)
+        if s["pdf_placement"] == "offset":
+            p.PaperPlacement = DB.PaperPlacementType.LowerLeft
+            p.MarginType = DB.MarginType.UserDefined
+            p.OriginOffsetX = bd.mm_to_ft(s["pdf_offset_x"])     # API stores feet
+            p.OriginOffsetY = bd.mm_to_ft(s["pdf_offset_y"])
+        else:
+            p.PaperPlacement = DB.PaperPlacementType.Center
+        if s["pdf_zoom"] == "zoom":
+            p.ZoomType = DB.ZoomType.Zoom
+            p.Zoom = int(s["pdf_zoom_pct"])
+        else:
+            p.ZoomType = DB.ZoomType.FitToPage
+        p.HiddenLineViews = (DB.HiddenLineViewsType.RasterProcessing if s["pdf_raster"]
+                             else DB.HiddenLineViewsType.VectorProcessing)
+        p.RasterQuality = getattr(DB.RasterQualityType, s["pdf_quality"])
+        p.ColorDepth = getattr(DB.ColorDepthType, s["pdf_color"])
+        p.ViewLinksinBlue = bool(s["pdf_links_blue"])
+        p.HideReforWorkPlanes = bool(s["pdf_hide_ref"])
+        p.HideUnreferencedViewTags = bool(s["pdf_hide_tags"])
+        p.HideScopeBoxes = bool(s["pdf_hide_scope"])
+        p.HideCropBoundaries = bool(s["pdf_hide_crop"])
+        p.ReplaceHalftoneWithThinLines = bool(s["pdf_halftone"])
+        p.MaskCoincidentLines = bool(s["pdf_mask"])
+
+    try:
+        _set()
+    except Exception:
+        t = DB.Transaction(doc, u"B_Dare95 print settings")
+        t.Start()
+        try:
+            _set()
+            t.Commit()
+        except Exception:
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
+            raise
+
+
+class Pdf24Route(object):
+    """PDF24 for one run.
+
+    submit() (Revit API, in the ExternalEvent) prints one sheet and returns
+    PENDING straight away; collect() (no Revit API, on a timer) moves every
+    finished PDF to its real name. Each print is sent as staging/BD95_nnnn
+    so its PDF can be matched by name; if PDF24 doesn't keep that name, files
+    are matched in the order they were printed. finish() (Revit API) puts
+    Revit's printer and PDF24's settings back."""
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.started = False
+        self.original = None
+        self.pending = []           # waiting jobs, oldest first
+        self.sizes = {}             # staging file -> size at the last check
+        self.counter = 0
+        self.by_order = False       # some files had to be matched by order
+        self.first_seen = False     # PDF24 has saved at least one PDF
+        self.last_arrival = None
+        self.broken = None          # PDF24 isn't saving: reason
+
+    def start(self):
+        pm = self.doc.PrintManager
+        self.original = {"printer": pm.PrinterName, "to_file": pm.PrintToFile,
+                         "setting": pm.PrintSetup.CurrentPrintSetting}
+        self.started = True                 # from here on finish() restores
+        pm.SelectNewPrintDriver(core.PDF24_PRINTER)
+        revit = dict((p.Name, p) for p in pm.PaperSizes)
+        self.revit_papers = revit
+        self.papers = [x for x in printer_papers(core.PDF24_PRINTER) if x[0] in revit]
+        if not self.papers:
+            raise Exception(u"Revit lists no paper sizes for PDF24")
+        shutil.rmtree(core.PDF24_STAGING, True)
+        os.makedirs(core.PDF24_STAGING)
+        pdf24_autosave_on(core.PDF24_STAGING)
+
+    def submit(self, folder, name, item, block, s, rows):
+        if self.broken:
+            raise Exception(u"skipped - {0}".format(self.broken))
+        if not self.started:
+            self.start()
+        pm = self.doc.PrintManager
+        w, h = sheet_size_mm(item.el, block)
+        match = core.match_paper(w, h, self.papers)
+        if match is None:
+            raise Exception(u"PDF24 has no {0:.0f} x {1:.0f} mm paper - add it as a custom "
+                            u"size in PDF24's printer preferences".format(min(w, h), max(w, h)))
+        apply_print_settings(self.doc, pm, s, self.revit_papers[match[0]], match[1])
+        pm.PrintRange = DB.PrintRange.Current
+        if not pm.PrintToFile:              # PDF24 is a "virtual" printer: required
+            pm.PrintToFile = True
+        self.counter += 1
+        token = u"BD95_{0:04d}".format(self.counter)
+        target = os.path.join(folder, name + u".pdf")
+        _clear(target)
+        pm.PrintToFileName = os.path.join(core.PDF24_STAGING, token + u".pdf")
+        clock = time.time()
+        if pm.SubmitPrint(item.el) is False:
+            raise Exception(u"Revit reported the print as failed")
+        now = time.time()
+        if self.last_arrival is None:
+            self.last_arrival = now
+        self.pending.append({"token": token, "target": target, "name": name, "rows": rows,
+                             "submitted": now, "revit": now - clock, "paper": match[0]})
+        return PENDING
+
+    def collect(self):
+        """Finished jobs since the last call: [(job, ok, reason)]. No Revit API."""
+        out = []
+        for path in core.pdfs_in(core.PDF24_STAGING):
+            try:
+                size = os.path.getsize(path)
+            except Exception:
+                continue
+            if self.sizes.get(path) != size:        # still growing (or new)
+                self.sizes[path] = size
+                continue
+            if not core.pdf_complete(path):
+                continue
+            job = core.match_job(os.path.basename(path), self.pending)
+            if job is None and self.pending:
+                job, self.by_order = self.pending[0], True
+            if job is None:
+                continue                            # a stray file: leave it
+            self.pending.remove(job)
+            self.sizes.pop(path, None)
+            self.first_seen = True
+            self.last_arrival = time.time()
+            try:
+                _clear(job["target"])
+                shutil.move(path, job["target"])
+                out.append((job, True, u""))
+            except Exception as ex:
+                out.append((job, False, u"PDF made, but not moved: {0}".format(friendly_error(ex))))
+        if self.pending:
+            waited = time.time() - (self.last_arrival or time.time())
+            if not self.first_seen and waited > PDF24_FIRST_WAIT:
+                self.broken = (u"PDF24 saved no PDF in {0} minutes - it may not be saving "
+                               u"automatically (is a PDF24 window open?)".format(PDF24_FIRST_WAIT // 60))
+            elif self.first_seen and waited > PDF24_WAIT:
+                self.broken = u"PDF24 stopped saving PDFs for {0} minutes".format(PDF24_WAIT // 60)
+            if self.broken:
+                out.extend((job, False, self.broken) for job in self.pending)
+                self.pending = []
+        return out
+
+    def finish(self):
+        """Revit's printer, print setting and PDF24's settings back. Revit API."""
+        if not self.started:
+            return
+        self.started = False
+        pdf24_autosave_off()
+        pm = self.doc.PrintManager
+        o = self.original
+        for step in (lambda: pm.SelectNewPrintDriver(o["printer"]),
+                     lambda: setattr(pm.PrintSetup, "CurrentPrintSetting", o["setting"]),
+                     lambda: pm.PrintToFile != o["to_file"] and setattr(pm, "PrintToFile", o["to_file"]),
+                     lambda: pm.Apply()):
+            try:
+                step()
+            except Exception:
+                pass
+        if not core.pdfs_in(core.PDF24_STAGING):
+            shutil.rmtree(core.PDF24_STAGING, True)     # keep it if PDFs were left behind
+
+
 def friendly_error(ex):
     text = u"{0}".format(ex).strip().splitlines()
     return text[0] if text else u"unknown error"
@@ -485,6 +795,9 @@ class ExportWindow(object):
 
     def __init__(self, doc, items, store, handler, ext_event):
         self.handler = handler          # runs one export per ExternalEvent
+        self.pdf24_ok = core.PDF24_PRINTER in installed_printers()
+        self.route = None               # Pdf24Route while a PDF24 run is going
+        self.timer = None               # collects PDF24's PDFs between Revit jobs
         self.ext_event = ext_event
         self.run = None                 # state of the export in progress
         self.doc = doc
@@ -543,6 +856,8 @@ class ExportWindow(object):
             f("CmbColor").Items.Add(label)
         for dpi in core.CHOICES["pdf_dpi"]:
             f("CmbDpi").Items.Add(u"{0}".format(dpi))
+        for engine in core.ENGINES:
+            f("CmbEngine").Items.Add(core.ENGINE_LABELS[engine])
         f("CmbSetup").Items.Add(NO_SETUP)
         for name in self.setups:
             f("CmbSetup").Items.Add(name)
@@ -629,6 +944,8 @@ class ExportWindow(object):
         click("BtnDeleteProfile", lambda s, e: self.delete_profile())
         for rb in ("RbSeparate", "RbCombine", "RbGroup"):
             click(rb, lambda s, e: self.update_pdf_enabled())
+        f("CmbEngine").SelectionChanged += SelectionChangedEventHandler(
+            lambda s, e: self.update_pdf_enabled())
 
         # File Name pane
         click("BtnAddField", lambda s, e: self.add_selected_params())
@@ -683,6 +1000,7 @@ class ExportWindow(object):
         self.fill_params()
         self.fill_fields()
         self.apply_filter()
+        self.update_pdf_enabled()           # the engine note depends on sheets / views
 
     def on_cell_changed(self, sender, e):
         if self.suppress[0]:
@@ -930,10 +1248,28 @@ class ExportWindow(object):
             f("Tab" + name).IsChecked = key == page
             f("Page" + name).Visibility = Visibility.Visible if key == page else Visibility.Collapsed
 
+    def _engine(self):
+        return core.ENGINES[max(0, self.f("CmbEngine").SelectedIndex)]
+
     def update_pdf_enabled(self):
         f = self.f
         f("TxtCombinedName").IsEnabled = bool(f("RbCombine").IsChecked)
         f("CmbGroupBy").IsEnabled = bool(f("RbGroup").IsChecked)
+        pdf24 = self._engine() == "pdf24"
+        if not pdf24:
+            hint = u"Revit's own PDF export: minutes per heavy sheet, slower with every sheet."
+        elif not self.pdf24_ok:
+            hint = (u"PDF24 isn't installed on this PC - install the free PDF24 Creator "
+                    u"(tools.pdf24.org). Until then Revit's PDF export is used.")
+        else:
+            hint = (u"Each sheet is printed to PDF24 with the settings below; paper size is "
+                    u"matched to each title block. PDF24 makes the PDFs outside Revit and "
+                    u"saves them straight to the folder. It is set to save automatically "
+                    u"only during the export. Export DPI doesn't apply.")
+            if self.mode != "sheets" or not f("RbSeparate").IsChecked:
+                hint += u" Combined / grouped PDFs and views still use Revit's PDF export."
+        f("TxtEngineHint").Text = hint
+        f("CmbDpi").IsEnabled = not (pdf24 and self.pdf24_ok)
 
 
     def browse(self):
@@ -962,6 +1298,7 @@ class ExportWindow(object):
         s["overwrite"] = bool(f("ChkOverwrite").IsChecked)
         s["open_folder"] = bool(f("ChkOpenFolder").IsChecked)
 
+        s["pdf_engine"] = self._engine()
         s["pdf_output"] = ("combine" if f("RbCombine").IsChecked else
                            "group" if f("RbGroup").IsChecked else "separate")
         s["pdf_combined_name"] = f("TxtCombinedName").Text or core.PATTERN_COMBINED
@@ -1020,6 +1357,7 @@ class ExportWindow(object):
             f("ChkOverwrite").IsChecked = s["overwrite"]
             f("ChkOpenFolder").IsChecked = s["open_folder"]
 
+            f("CmbEngine").SelectedIndex = list(core.ENGINES).index(s["pdf_engine"])
             f("RbSeparate").IsChecked = s["pdf_output"] == "separate"
             f("RbCombine").IsChecked = s["pdf_output"] == "combine"
             f("RbGroup").IsChecked = s["pdf_output"] == "group"
@@ -1212,7 +1550,13 @@ class ExportWindow(object):
 
         if "pdf" in s["formats"]:
             folder = core.format_folder(s["folder"], "pdf", s["subfolders"])
-            if s["pdf_output"] == "separate":
+            if s["pdf_output"] == "separate" and self.route is not None:
+                for row, item in pairs:     # PDF24: handed over, collected later
+                    name = name_for("pdf", u".pdf", row["FileName"])
+                    job("pdf", [row], name,
+                        self._job(self.route.submit, folder, name, item,
+                                  self.resolver.blocks.get(item.id), s, [row]))
+            elif s["pdf_output"] == "separate":
                 for row, item in pairs:
                     name = name_for("pdf", u".pdf", row["FileName"])
                     job("pdf", [row], name,
@@ -1266,9 +1610,17 @@ class ExportWindow(object):
         self.store["last"] = s
         self._save_store()
 
+        notes = []
+        self.route = None
+        if "pdf" in s["formats"] and core.printing(s, self.mode):
+            if self.pdf24_ok:
+                self.route = Pdf24Route(self.doc)
+            else:
+                notes.append(u"PDF24 isn't installed - Revit's PDF export was used")
         try:
             jobs = self.build_jobs(s, rows)
         except Exception as ex:
+            self.route = None
             say(u"The export settings were not accepted", friendly_error(ex))
             return
 
@@ -1292,7 +1644,7 @@ class ExportWindow(object):
         self.run = {"s": s, "jobs": jobs, "index": 0, "done": 0, "failed": 0,
                     "files": len(jobs), "failures": [], "timings": [],
                     "started": datetime.datetime.now(), "clock": time.time(),
-                    "notes": []}
+                    "notes": notes}
         self._set_busy(True)
         self._show_next()
         self.handler.step = self._export_step
@@ -1344,7 +1696,7 @@ class ExportWindow(object):
         if r is None:
             return
         if self.stop[0] or r["index"] >= len(r["jobs"]):
-            return self._finish()
+            return self._end_or_wait()          # PDF24 may still be saving some
         if not self.doc.IsValidObject:
             r["failures"].append(u"The model was closed - export stopped.")
             return self._finish()
@@ -1353,9 +1705,13 @@ class ExportWindow(object):
         fmt, job_rows, name = j["fmt"], j["rows"], j["name"]
         clock = time.time()             # time only the Revit export
         try:
-            j["run"]()
-            self._record(fmt, job_rows, name, True, seconds=time.time() - clock,
-                         detail=u"combined" if len(job_rows) > 1 else u"")
+            if j["run"]() is PENDING:
+                # PDF24 has it: the timer records it when the PDF arrives
+                self._busy(job_rows, fmt, u"PDF24...")
+                self._start_timer()
+            else:
+                self._record(fmt, job_rows, name, True, seconds=time.time() - clock,
+                             detail=u"combined" if len(job_rows) > 1 else u"")
         except Exception as ex:
             self._record(fmt, job_rows, name, False, friendly_error(ex), time.time() - clock)
         r["index"] += 1
@@ -1364,7 +1720,60 @@ class ExportWindow(object):
             self._show_next()
             self.ext_event.Raise()      # next job in a NEW event, after Revit idles
         else:
-            self._finish()
+            self._end_or_wait()
+
+    # ---------------------------------------------------------------- PDF24
+    def _start_timer(self):
+        if self.timer is None:
+            self.timer = DispatcherTimer()
+            self.timer.Interval = System.TimeSpan.FromMilliseconds(500)
+            self.timer.Tick += System.EventHandler(self._on_tick)
+        if not self.timer.IsEnabled:
+            self.timer.Start()
+
+    def _stop_timer(self):
+        if self.timer is not None:
+            self.timer.Stop()
+
+    def _end_or_wait(self):
+        """All jobs handed out (or stopped): finish now, or once PDF24 has
+        saved the PDFs still on their way."""
+        if self.route is not None and self.route.pending:
+            self.f("ResultText").Text = u"Waiting for PDF24 to save {0}...".format(
+                bd.plural(len(self.route.pending), u"PDF"))
+            self._start_timer()
+            return
+        self._finish()
+
+    def _on_tick(self, sender, e):
+        """Every 0.5 s while PDF24 works: move finished PDFs to their names
+        and mark their rows. Runs between Revit jobs - no Revit API here."""
+        r, route = self.run, self.route
+        if r is None or route is None:
+            self._stop_timer()
+            return
+        try:
+            for job, ok, reason in route.collect():
+                waited = time.time() - job["submitted"]
+                detail = u"PDF24 on {0}, ready {1} after Revit".format(
+                    job["paper"], core.fmt_seconds(waited))
+                self._record("pdf", job["rows"], job["name"], ok,
+                             reason if not ok else detail, seconds=job["revit"],
+                             detail=detail)
+            if route.broken and route.broken not in r["notes"]:
+                r["notes"].append(route.broken)
+        except Exception as ex:
+            route.pending = []
+            r["failures"].append(u"PDF24 collector stopped: {0}".format(friendly_error(ex)))
+        handed_out = self.stop[0] or r["index"] >= len(r["jobs"])
+        if handed_out and not route.pending:
+            self._stop_timer()
+            # finishing touches Revit's printer settings: needs an API context
+            self.handler.step = lambda uiapp: self._finish()
+            self.ext_event.Raise()
+        elif handed_out:
+            self.f("ResultText").Text = u"Waiting for PDF24 to save {0}...".format(
+                bd.plural(len(route.pending), u"PDF"))
 
     def request_stop(self):
         self.stop[0] = True
@@ -1379,6 +1788,8 @@ class ExportWindow(object):
             return
         self.run = None
         self.handler.step = None
+        self._stop_timer()
+        self._end_route()
         self._set_busy(False)
         # stopped early: nothing may stay amber / waiting
         self.suppress[0] = True
@@ -1418,6 +1829,21 @@ class ExportWindow(object):
             except Exception:
                 pass
 
+    def _end_route(self):
+        """PDF24 run over: Revit's printer and PDF24's settings back."""
+        route, self.route = self.route, None
+        if route is not None:
+            if route.by_order:
+                try:
+                    self.f("ResultText").Text += (u"   |   PDF24 didn't keep the job names - "
+                                                  u"files were matched in print order")
+                except Exception:
+                    pass
+            try:
+                route.finish()
+            except Exception:
+                pdf24_autosave_off()
+
     def _write_log(self, s, timings, total, started, notes=()):
         """Save the run's seconds-per-file CSV and enable 'Open timing log'.
         Rewritten after every file, so a stopped or crashed run keeps its data."""
@@ -1432,6 +1858,10 @@ class ExportWindow(object):
                   u"Started: {0}".format(started.strftime("%Y-%m-%d %H:%M:%S")),
                   u"Revit: {0}".format(bd.revit_version(self.doc)),
                   u"Total: {0}   ({1})".format(core.fmt_seconds(total), averages),
+                  u"PDF engine: {0}".format(
+                      core.ENGINE_LABELS["pdf24"] + u" (Seconds = Revit's hand-over time)"
+                      if core.printing(s, self.mode) and self.pdf24_ok
+                      else core.ENGINE_LABELS["export"]),
                   u"PDF: {0} DPI, {1}, raster quality {2}, {3}".format(
                       s["pdf_dpi"], u"raster" if s["pdf_raster"] else u"vector",
                       s["pdf_quality"], s["pdf_output"]),
@@ -1458,6 +1888,8 @@ class ExportWindow(object):
     def on_closed(self, sender, e):
         """Window gone: forget it, so the button opens a fresh one next time."""
         self.handler.step = None
+        self._stop_timer()
+        pdf24_autosave_off()                # registry only - safe outside Revit's API
         for key in (ENV_WINDOW, ENV_HANDLER, ENV_EVENT):
             envvars.set_pyrevit_env_var(key, None)
         try:
@@ -1495,6 +1927,10 @@ if _open is not None:
 
 if doc.IsFamilyDocument:
     bd.alert(u"Open a project to export its sheets and views.", TITLE, exit=True)
+
+# A run that crashed while PDF24 was switched to auto-save: put it back now
+if os.path.exists(core.PDF24_BACKUP):
+    pdf24_autosave_off()
 
 ITEMS = collect_items(doc)
 if not ITEMS["sheets"] and not ITEMS["views"]:

@@ -492,6 +492,10 @@
 
             <!-- ===== PDF page ===== -->
             <StackPanel x:Name="PagePdf">
+              <TextBlock Text="PDF engine" Style="{StaticResource Cap}"/>
+              <ComboBox x:Name="CmbEngine" ToolTip="Revit's own PDF export, or the free PDF24 printer: Revit hands each sheet over in seconds and PDF24 makes the PDF outside Revit, with the settings on this tab."/>
+              <TextBlock x:Name="TxtEngineHint" Style="{StaticResource Sub}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+
               <TextBlock Text="Output" Style="{StaticResource Cap}"/>
               <RadioButton x:Name="RbSeparate" GroupName="PdfOut" Content="One PDF per sheet / view" IsChecked="True"/>
               <RadioButton x:Name="RbCombine" GroupName="PdfOut" Content="Combine everything into ONE PDF"/>

@@ -84,6 +84,7 @@ DEFAULTS = {
     "overwrite": True,
     "open_folder": True,
     # PDF
+    "pdf_engine": "export",              # export | pdf24 (see ENGINES)
     "pdf_output": "separate",            # separate | combine | group
     "pdf_combined_name": PATTERN_COMBINED,
     "pdf_group_by": u"",
@@ -117,6 +118,7 @@ DEFAULTS = {
 
 CHOICES = {
     "mode": ("sheets", "views"),
+    "pdf_engine": ("export", "pdf24"),
     "pdf_output": ("separate", "combine", "group"),
     "pdf_placement": ("center", "offset"),
     "pdf_zoom": ("fit", "zoom"),
@@ -125,6 +127,95 @@ CHOICES = {
     "pdf_dpi": (72, 144, 300, 600, 1200),
     "cad_version": ("Default", "R2018", "R2013", "R2010", "R2007"),
 }
+
+
+# =============================================================================
+# PDF ENGINES
+# =============================================================================
+# "export" = Revit's Export to PDF (gets slower sheet after sheet in a long
+# run). "pdf24" = each sheet printed to the free PDF24 printer, the way
+# ProSheets and OZ-PILOT do it: Revit only draws the sheet and hands it over
+# in seconds; PDF24 makes the PDF in its own program, outside Revit.
+ENGINES = ("export", "pdf24")
+ENGINE_LABELS = {"export": u"Revit PDF export",
+                 "pdf24": u"Fast - print with PDF24"}
+PDF24_PRINTER = u"PDF24"
+
+
+def printing(s, mode):
+    """True when this run's PDFs go through PDF24: that engine, sheets
+    (views have no title block to size the paper) and one PDF per sheet
+    (combined / grouped PDFs still use Revit's export)."""
+    return (s.get("pdf_engine") == "pdf24" and mode == "sheets"
+            and s.get("pdf_output") == "separate")
+
+
+def match_paper(width_mm, height_mm, papers, tolerance=5.0):
+    """The printer paper for a sheet of width x height mm.
+
+    papers: [(name, width_mm, height_mm)] as the printer lists them (any
+    orientation). Returns (name, landscape) for the closest paper whose two
+    sides are both within `tolerance` mm of the sheet's, or None."""
+    short, long_ = sorted((float(width_mm), float(height_mm)))
+    best, best_err = None, None
+    for name, w, h in papers:
+        ps, pl = sorted((float(w), float(h)))
+        err = max(abs(ps - short), abs(pl - long_))
+        if err <= tolerance and (best_err is None or err < best_err):
+            best, best_err = name, err
+    if best is None:
+        return None
+    return best, float(width_mm) > float(height_mm)
+
+
+def match_job(filename, jobs):
+    """The waiting job a PDF24 file belongs to: the job whose token
+    (e.g. BD95_0007) is in the file name, else None."""
+    low = to_text(filename).lower()
+    for job in jobs:
+        if job["token"].lower() in low:
+            return job
+    return None
+
+
+def is_pdf(path):
+    """The file starts like a PDF (not PostScript or printer data)."""
+    try:
+        with io.open(path, "rb") as handle:
+            return handle.read(5) == b"%PDF-"
+    except Exception:
+        return False
+
+
+def pdf_complete(path):
+    """A finished PDF: starts with %PDF- and its last bytes hold %%EOF."""
+    if not is_pdf(path):
+        return False
+    try:
+        with io.open(path, "rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 2048))
+            return b"%%EOF" in handle.read()
+    except Exception:
+        return False
+
+
+def pdfs_in(folder):
+    """Full paths of the .pdf files in a folder, oldest first (none if the
+    folder is missing)."""
+    try:
+        paths = [os.path.join(folder, f) for f in os.listdir(folder)
+                 if f.lower().endswith(u".pdf")]
+    except Exception:
+        return []
+
+    def _age(path):
+        try:
+            return os.path.getmtime(path)
+        except Exception:
+            return 0
+    return sorted(paths, key=_age)
 
 
 def default_settings():
@@ -381,6 +472,26 @@ def group_rows(rows, key_of):
 STATE_DIR = os.path.join(os.getenv("APPDATA") or os.path.expanduser("~"),
                          "B_Dare95", "ExportSheets")
 STORE_FILE = os.path.join(STATE_DIR, "profiles.json")
+# PDF24's own settings while a run borrows its printer, so they can be put
+# back - even after a crash (checked each time the tool opens)
+PDF24_BACKUP = os.path.join(STATE_DIR, "pdf24_backup.json")
+PDF24_STAGING = os.path.join(STATE_DIR, "pdf24_staging")
+
+
+def save_json(path, data):
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder)
+    with io.open(path, "w", encoding="utf-8") as handle:
+        handle.write(to_text(json.dumps(data, indent=2, ensure_ascii=False)))
+
+
+def load_json(path):
+    try:
+        with io.open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception:
+        return None
 
 
 # =============================================================================
