@@ -11,7 +11,8 @@ How-to:
 
 -> Open the view you want to colour
 -> Click on the button
--> Rename, recolour, add or delete filters in each group
+-> Rename, recolour, add or remove filters in each group
+-> Turn on "Highlight MEP after applying" to fade the building out as well
 -> Click Apply Filters
 -> Filters that already exist with the same name are reused
 __________________________________________________
@@ -19,18 +20,24 @@ Author: Mohamed Bedair"""
 
 # ── Imports ───────────────────────────────────────────────────────────────────
 import clr
-clr.AddReference('System')
-clr.AddReference('System.Windows.Forms')
-clr.AddReference('System.Drawing')
+clr.AddReference('PresentationFramework')
+clr.AddReference('PresentationCore')
+clr.AddReference('WindowsBase')
 
-from System.Collections.Generic import List
-import System.Windows.Forms as WinForms
-import System.Drawing as Drawing
-
+# Revit DB first, so the WPF names below are never shadowed by DB classes.
 from Autodesk.Revit.DB import *
-from Autodesk.Revit.UI import *
+from System.Collections.Generic import List
+from System.Windows import HorizontalAlignment, Thickness, Visibility
+from System.Windows import RoutedEventHandler, SystemParameters
+from System.Windows.Controls import (Border, Button, ComboBox, Orientation, StackPanel,
+                                     TextBlock, TextBox, TextChangedEventHandler)
+from System.Windows.Input import MouseButtonEventHandler
+from System.Windows.Media import Color as MediaColor, SolidColorBrush
+
 from pyrevit import script
-from bd_combo_search import enable_winforms_combo_search
+from bd_combo_search import enable_combo_search
+import bd_core as bd
+import bd_view_frame   # Highlight MEP on (amber frame drawn by startup.py)
 
 # ── Revit Variables ───────────────────────────────────────────────────────────
 uidoc       = __revit__.ActiveUIDocument
@@ -39,43 +46,20 @@ app         = __revit__.Application
 active_view = doc.ActiveView
 output      = script.get_output()
 
-# ── UI Theme (Catppuccin Mocha) ───────────────────────────────────────────────
-DARK_BG    = Drawing.Color.FromArgb(30,  30,  46)   # #161616  base
-ROW_A      = Drawing.Color.FromArgb(49,  50,  68)   # #393939  surface
-ROW_B      = Drawing.Color.FromArgb(42,  42,  60)   # #262626  card
-HEADER_BG  = Drawing.Color.FromArgb(30,  30,  46)   # #161616  base
-SECTION_BG = Drawing.Color.FromArgb(69,  71,  90)   # #525252  muted
-WARN_BG    = Drawing.Color.FromArgb(62,  48,  18)   # amber-tinted surface
-TEXT_FG    = Drawing.Color.FromArgb(205, 214, 244)  # #F4F4F4  text
-DIM_FG     = Drawing.Color.FromArgb(166, 173, 200)  # #A8A8A8  subtext
-ACCENT_FG  = Drawing.Color.FromArgb(240, 165,   0)  # #F1C21B  accent
-WARN_FG    = Drawing.Color.FromArgb(249, 226, 175)  # #F1C21B  yellow
-INPUT_BG   = Drawing.Color.FromArgb(49,  50,  68)   # #393939  surface
-BTN_BG     = Drawing.Color.FromArgb(69,  71,  90)   # #525252  muted
-BTN_OK_BG  = Drawing.Color.FromArgb(240, 165,   0)  # #F1C21B  accent
-BORDER_CLR = Drawing.Color.FromArgb(69,  71,  90)   # #525252  muted
+# ── Layout ────────────────────────────────────────────────────────────────────
+NAME_W   = 230     # filter name column
+VALUE_W  = 230     # classification / match text column
+SWATCH_W = 56      # colour swatch column
+NEW_ROW_COLOR = "#6E6E6E"
 
-FONT_NORM  = Drawing.Font("Segoe UI", 9)
-FONT_BOLD  = Drawing.Font("Segoe UI", 9, Drawing.FontStyle.Bold)
-FONT_TITLE = Drawing.Font("Segoe UI", 11, Drawing.FontStyle.Bold)
-FONT_WARN  = Drawing.Font("Segoe UI", 8, Drawing.FontStyle.Italic)
-
-# ── Layout Constants ──────────────────────────────────────────────────────────
-ROW_H       = 34
-COL1_W      = 210    # filter name
-COL2_W      = 200    # classification / match text
-SWATCH_W    = 56     # colour swatch column
-DEL_W       = 22     # delete button column
-COL3_W      = SWATCH_W + DEL_W + 4   # = 82  (colour + delete, combined header)
-GUTTER      = 8
-TOTAL_W     = GUTTER + COL1_W + COL2_W + COL3_W + GUTTER   # 508
-HDR_H       = 26
-COL_HDR_H   = 24
-ADD_BTN_H   = 30
-SECTION_GAP = 14
-TITLE_H     = 44
-FORM_W      = TOTAL_W + 20            # 528
-MAX_FORM_H  = 780
+# Preset colours offered by the colour picker (filter colours are data
+# colours, not theme colours).
+PICKER_PRESETS = [
+    "#0000FF", "#0080FF", "#8080FF", "#80FFFF", "#00BFFF", "#004080", "#3498DB", "#1A5276",
+    "#FF0000", "#FF732F", "#FF8040", "#E8542A", "#C0392B", "#9E031E", "#FADBD8", "#F39C12",
+    "#FFFF00", "#FFFF80", "#FFC800", "#808000", "#008000", "#27AE60", "#7DCEA0", "#00FF80",
+    "#400040", "#7D2181", "#FF00FF", "#C080FF", "#6E6E6E", "#A6A6A6", "#000000", "#FFFFFF",
+]
 
 # ── Revit Parameter IDs ───────────────────────────────────────────────────────
 MP_PARAM_ID   = ElementId(BuiltInParameter.RBS_SYSTEM_CLASSIFICATION_PARAM)
@@ -108,62 +92,66 @@ ELEC_CATS = [
 # Each section: key, display title, column-2 label, whether it uses the
 # classification combo (True) or a free-text match box (False),
 # the Revit categories to filter, the parameter to match on,
-# whether to show the "no links" warning, and the initial default rows.
+# and the initial default rows (name, value, colour).
 SECTIONS_CONFIG = [
     {
         "key":               "hvac",
         "title":             "HVAC",
+        "subtitle":          "Ducts, matched by System Classification.",
         "col2_label":        "System Classification",
         "is_classification": True,
         "categories":        HVAC_CATS,
         "param_id":          MP_PARAM_ID,
         "show_warn":         True,
         "default_rows": [
-            ("COORD_SUPPLY DUCTS",  "Supply Air",  Drawing.Color.FromArgb(0,   128, 255)),
-            ("COORD_RETURN DUCTS",  "Return Air",  Drawing.Color.FromArgb(255, 128,  64)),
-            ("COORD_EXHAUST DUCTS", "Exhaust Air", Drawing.Color.FromArgb(0,   128,   0)),
+            ("COORD_SUPPLY DUCTS",  "Supply Air",  "#0080FF"),
+            ("COORD_RETURN DUCTS",  "Return Air",  "#FF8040"),
+            ("COORD_EXHAUST DUCTS", "Exhaust Air", "#008000"),
         ],
     },
     {
         "key":               "plumbing",
         "title":             "Plumbing",
+        "subtitle":          "Pipes, matched by System Classification.",
         "col2_label":        "System Classification",
         "is_classification": True,
         "categories":        PIPE_CATS,
         "param_id":          MP_PARAM_ID,
         "show_warn":         False,
         "default_rows": [
-            ("COORD_COLD WATER PIPES",     "Domestic Cold Water", Drawing.Color.FromArgb(0,     0, 255)),
-            ("COORD_HOT WATER PIPES",      "Domestic Hot Water",  Drawing.Color.FromArgb(255, 115,  47)),
-            ("COORD_SUPPLY CHILLED WATER", "Hydronic Supply",     Drawing.Color.FromArgb(128, 128, 255)),
-            ("COORD_RETURN CHILLED WATER", "Hydronic Return",     Drawing.Color.FromArgb(255, 255, 128)),
-            ("COORD_DRAINAGE",             "Sanitary",            Drawing.Color.FromArgb(64,    0,  64)),
+            ("COORD_COLD WATER PIPES",     "Domestic Cold Water", "#0000FF"),
+            ("COORD_HOT WATER PIPES",      "Domestic Hot Water",  "#FF732F"),
+            ("COORD_SUPPLY CHILLED WATER", "Hydronic Supply",     "#8080FF"),
+            ("COORD_RETURN CHILLED WATER", "Hydronic Return",     "#FFFF80"),
+            ("COORD_DRAINAGE",             "Sanitary",            "#400040"),
         ],
     },
     {
         "key":               "fire",
         "title":             "Fire Protection",
+        "subtitle":          "Fire pipes, matched by System Classification.",
         "col2_label":        "System Classification",
         "is_classification": True,
         "categories":        PIPE_CATS,
         "param_id":          MP_PARAM_ID,
         "show_warn":         False,
         "default_rows": [
-            ("COORD_FIRE PIPES",  "Fire Protection Wet",   Drawing.Color.FromArgb(255,   0,   0)),
-            ("COORD_NOVEC PIPES", "Fire Protection Other", Drawing.Color.FromArgb(128, 128,   0)),
+            ("COORD_FIRE PIPES",  "Fire Protection Wet",   "#FF0000"),
+            ("COORD_NOVEC PIPES", "Fire Protection Other", "#808000"),
         ],
     },
     {
         "key":               "electric",
-        "title":             "Electrical  (Cable Trays & Conduits \u2013 match by Type Name)",
-        "col2_label":        "Match Text  (Type Name contains...)",
+        "title":             "Electrical",
+        "subtitle":          "Cable trays and conduits, matched by text in their type name.",
+        "col2_label":        "Type name contains",
         "is_classification": False,
         "categories":        ELEC_CATS,
         "param_id":          ELEC_PARAM_ID,
         "show_warn":         False,
         "default_rows": [
-            ("COORD_ELECTRIC TRAYS", "_E_", Drawing.Color.FromArgb(255, 255,   0)),
-            ("COORD_ICT TRAYS",      "_T_", Drawing.Color.FromArgb(128, 255, 255)),
+            ("COORD_ELECTRIC TRAYS", "_E_", "#FFFF00"),
+            ("COORD_ICT TRAYS",      "_T_", "#80FFFF"),
         ],
     },
 ]
@@ -213,9 +201,9 @@ def _get_pattern_elements():
     return solid_fp, solid_lp_id
 
 
-def _build_overrides(drawing_color):
+def _build_overrides(rgb):
     solid_fp, solid_lp_id = _get_pattern_elements()
-    rv_color = Color(drawing_color.R, drawing_color.G, drawing_color.B)
+    rv_color = Color(rgb[0], rgb[1], rgb[2])
     ogs = OverrideGraphicSettings()
     ogs.SetSurfaceForegroundPatternId(solid_fp.Id)
     ogs.SetSurfaceForegroundPatternColor(rv_color)
@@ -227,8 +215,8 @@ def _build_overrides(drawing_color):
     return ogs
 
 
-def create_view_filter(filter_name, cats, param_id, param_value, drawing_color):
-    overrides       = _build_overrides(drawing_color)
+def create_view_filter(filter_name, cats, param_id, param_value, rgb):
+    overrides       = _build_overrides(rgb)
     existing_filter = get_existing_filter(filter_name)
 
     if existing_filter is not None:
@@ -254,395 +242,264 @@ def create_view_filter(filter_name, cats, param_id, param_value, drawing_color):
         output.print_md("**Created new filter:** {}".format(filter_name))
 
 
-# ── WinForms Primitive Builders ───────────────────────────────────────────────
-def _lbl(text, x, y, w, h, font=None, fg=None, bg=None,
-         align=Drawing.ContentAlignment.MiddleLeft):
-    lb = WinForms.Label()
-    lb.Text      = text
-    lb.Location  = Drawing.Point(x, y)
-    lb.Size      = Drawing.Size(w, h)
-    lb.Font      = font or FONT_NORM
-    lb.ForeColor = fg   or TEXT_FG
-    lb.BackColor = bg   or Drawing.Color.Transparent
-    lb.TextAlign = align
-    return lb
+
+# ── Colours ───────────────────────────────────────────────────────────────────
+def hex_to_rgb(value):
+    """'#RRGGBB' -> (r, g, b), or None if it is not a colour."""
+    h = (value or "").strip().lstrip("#")
+    if len(h) != 6:
+        return None
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return None
 
 
-def _input_tb(default_text):
-    tb = WinForms.TextBox()
-    tb.Text        = default_text
-    tb.Height      = 22
-    tb.BackColor   = INPUT_BG
-    tb.ForeColor   = TEXT_FG
-    tb.Font        = FONT_NORM
-    tb.BorderStyle = WinForms.BorderStyle.FixedSingle
-    return tb
+def color_brush(value):
+    rgb = hex_to_rgb(value) or (110, 110, 110)
+    return SolidColorBrush(MediaColor.FromRgb(rgb[0], rgb[1], rgb[2]))
 
 
-def _classification_combo(items, preselect=None):
-    cb = WinForms.ComboBox()
-    cb.DropDownStyle = WinForms.ComboBoxStyle.DropDownList
-    cb.BackColor     = INPUT_BG
-    cb.ForeColor     = TEXT_FG
-    cb.Font          = FONT_NORM
-    cb.FlatStyle     = WinForms.FlatStyle.Flat
-    cb.Height        = 22
-    for item in items:
-        cb.Items.Add(item)
-    if preselect and preselect in items:
-        cb.SelectedItem = preselect
-    elif cb.Items.Count > 0:
-        cb.SelectedIndex = 0
-    enable_winforms_combo_search(cb)
-    return cb
+def pick_color(owner, start_hex):
+    """Themed colour picker. Returns '#RRGGBB', or None when cancelled."""
+    win = bd.load_window(__file__, "picker.xaml")
+    win.Owner = owner
+    chips = win.FindName("pnlChips")
+    preview = win.FindName("bdPreview")
+    hexbox = win.FindName("txtHex")
+    bad = win.FindName("txtBad")
+    chip_style = win.FindResource("Chip")
+    state = {"result": None}
+
+    def show(value):
+        ok = hex_to_rgb(value) is not None
+        bad.Visibility = Visibility.Collapsed if ok else Visibility.Visible
+        if ok:
+            preview.Background = color_brush(value)
+        return ok
+
+    def on_chip(sender, args):
+        hexbox.Text = sender.Tag
+
+    for value in PICKER_PRESETS:
+        chip = Border()
+        chip.Style = chip_style
+        chip.Background = color_brush(value)
+        chip.Tag = value
+        chip.ToolTip = value
+        chip.MouseLeftButtonDown += MouseButtonEventHandler(on_chip)
+        chips.Children.Add(chip)
+
+    hexbox.TextChanged += TextChangedEventHandler(lambda s, e: show(hexbox.Text))
+    hexbox.Text = start_hex
+    show(start_hex)
+
+    def on_ok(sender, args):
+        value = hexbox.Text.strip()
+        if not show(value):
+            return
+        rgb = hex_to_rgb(value)
+        state["result"] = "#{0:02X}{1:02X}{2:02X}".format(*rgb)
+        win.Close()
+
+    win.FindName("btnOk").Click += RoutedEventHandler(on_ok)
+    win.FindName("btnCancel").Click += RoutedEventHandler(lambda s, e: win.Close())
+
+    owner.IsEnabled = False
+    try:
+        bd.show_modal(win)
+    finally:
+        owner.IsEnabled = True
+        owner.Activate()
+    return state["result"]
 
 
 # ── Main Dialog ───────────────────────────────────────────────────────────────
-def show_filter_dialog(linked_classifications, fallback_used):
+# Column widths and the gap after each column: name, value, colour, remove.
+COLUMNS = ((NAME_W, 8), (VALUE_W, 8), (SWATCH_W, 4), (28, 0))
+
+
+def _line():
+    line = StackPanel()
+    line.Orientation = Orientation.Horizontal
+    return line
+
+
+def _place(line, element, column):
+    width, gap = COLUMNS[column]
+    element.Width = width
+    element.Margin = Thickness(0, 0, gap, 0)
+    line.Children.Add(element)
+    return element
+
+
+HIGHLIGHT_AFTER = [False]   # "Highlight MEP after applying" toggle
+
+
+def show_filter_dialog(classifications, fallback_used):
+    win = bd.load_window(__file__)
+    try:
+        win.MaxHeight = SystemParameters.WorkArea.Height * 0.92
+    except Exception:
+        pass
+    host = win.FindName("pnlSections")
+    msg = win.FindName("txtMsg")
+    if fallback_used:
+        win.FindName("pnlNoLinks").Visibility = Visibility.Visible
+
+    card_style = win.FindResource("Card")
+    section_style = win.FindResource("Section")
+    sub_style = win.FindResource("Sub")
+    swatch_style = win.FindResource("Swatch")
+    icon_style = win.FindResource("IconBtn")
+    ghost_style = win.FindResource("GhostBtn")
+
+    sections = []
     confirmed = [False]
 
-    # Build runtime section state from config
-    sections = []
-    for cfg in SECTIONS_CONFIG:
-        sections.append({
-            "key":               cfg["key"],
-            "title":             cfg["title"],
-            "col2_label":        cfg["col2_label"],
-            "is_classification": cfg["is_classification"],
-            "categories":        cfg["categories"],
-            "param_id":          cfg["param_id"],
-            "show_warn":         cfg["show_warn"],
-            "default_rows":      cfg["default_rows"],
-            "rows":              [],   # list of row-dicts (name_tb, col2_widget, color_ref, row_panel)
-            # UI handles – filled during build:
-            "hdr_panel":         None,
-            "warn_panel":        None,
-            "col_hdr_panel":     None,
-            "add_btn":           None,
-        })
+    def add_row(sec, name, value, color):
+        row = {"color": [color]}
+        grid = _line()
+        grid.Margin = Thickness(0, 0, 0, 6)
 
-        # ── Form shell ────────────────────────────────────────────────────────────
-        form = WinForms.Form()
-        form.Text = "MEP Filters Configuration"
-        form.BackColor = DARK_BG
-        form.ForeColor = TEXT_FG
-        form.Width = FORM_W
-
-        # --- CHANGED: Make the form resizable ---
-        form.FormBorderStyle = WinForms.FormBorderStyle.Sizable
-        form.MaximizeBox = True
-        form.MinimumSize = Drawing.Size(FORM_W, 300)  # Prevents squishing the UI
-        # ----------------------------------------
-
-        form.StartPosition = WinForms.FormStartPosition.CenterScreen
-        form.MinimizeBox = False
-        form.Font = FONT_NORM
-        form.AutoScroll = True
-
-    # Title
-    form.Controls.Add(_lbl(
-        "  MEP FILTER CONFIGURATION",
-        0, 10, FORM_W, 36,
-        font=FONT_TITLE, fg=ACCENT_FG,
-        bg=Drawing.Color.FromArgb(30, 30, 46)
-    ))
-
-    # Footer controls (positioned by relayout)
-    sep = WinForms.Panel()
-    sep.Size      = Drawing.Size(TOTAL_W, 1)
-    sep.BackColor = BORDER_CLR
-    form.Controls.Add(sep)
-
-    btn_cancel = WinForms.Button()
-    btn_cancel.Text      = "Cancel"
-    btn_cancel.Size      = Drawing.Size(100, 32)
-    btn_cancel.BackColor = BTN_BG
-    btn_cancel.ForeColor = TEXT_FG
-    btn_cancel.FlatStyle = WinForms.FlatStyle.Flat
-    btn_cancel.FlatAppearance.BorderColor = BORDER_CLR
-    btn_cancel.Font      = FONT_NORM
-    btn_cancel.Cursor    = WinForms.Cursors.Hand
-    form.Controls.Add(btn_cancel)
-
-    btn_apply = WinForms.Button()
-    btn_apply.Text      = "Apply Filters"
-    btn_apply.Size      = Drawing.Size(128, 32)
-    btn_apply.BackColor = BTN_OK_BG
-    btn_apply.ForeColor = Drawing.Color.FromArgb(30, 30, 46)
-    btn_apply.FlatStyle = WinForms.FlatStyle.Flat
-    btn_apply.FlatAppearance.BorderColor = Drawing.Color.FromArgb(255, 185, 20)
-    btn_apply.Font      = FONT_BOLD
-    btn_apply.Cursor    = WinForms.Cursors.Hand
-    form.Controls.Add(btn_apply)
-
-    # ── Relayout ──────────────────────────────────────────────────────────────
-    def relayout():
-        """Reposition every section panel + footer based on current row counts."""
-        # 1. Suspend layout to prevent flickering
-        form.SuspendLayout()
-
-        # 2. IMPORTANT: Save and reset AutoScrollPosition to prevent WinForms
-        # from compounding the scroll offset onto our absolute Y coordinates.
-        saved_scroll = form.AutoScrollPosition
-        form.AutoScrollPosition = Drawing.Point(0, 0)
-
-        y = TITLE_H + 10
-        for sec in sections:
-            sec["hdr_panel"].Location = Drawing.Point(GUTTER, y)
-            y += HDR_H
-
-            if sec["warn_panel"] is not None:
-                sec["warn_panel"].Location = Drawing.Point(GUTTER, y)
-                y += 20
-
-            sec["col_hdr_panel"].Location = Drawing.Point(GUTTER, y)
-            y += COL_HDR_H
-
-            for rd in sec["rows"]:
-                rd["row_panel"].Location = Drawing.Point(GUTTER, y)
-                y += ROW_H
-
-            sec["add_btn"].Location = Drawing.Point(GUTTER + 4, y + 4)
-            y += ADD_BTN_H + SECTION_GAP
-
-        y += 6
-        sep.Location = Drawing.Point(GUTTER, y)
-        y += 10
-        btn_cancel.Location = Drawing.Point(FORM_W - 244, y)
-        btn_apply.Location = Drawing.Point(FORM_W - 136, y)
-        y += 46
-
-        desired_h = y + 42  # +42 for OS window chrome
-
-        # 1. Always update the scrollable area bounds
-        form.AutoScrollMinSize = Drawing.Size(0, desired_h - 42)
-
-        # 2. CHANGED: Only force the window height BEFORE it is shown on screen.
-        # This prevents the window from "snapping" back to a smaller size
-        # if you manually resize or maximize it, then click "+" or "x".
-        if not form.Visible:
-            form.Height = min(desired_h, MAX_FORM_H)
-
-        # 3. Restore the scroll position.
-        form.AutoScrollPosition = Drawing.Point(abs(saved_scroll.X), abs(saved_scroll.Y))
-
-        # 4. Resume layout
-        form.ResumeLayout()
-
-    # ── Row Builder ───────────────────────────────────────────────────────────
-    def _build_row(sec, name_default, col2_default, color_default):
-        """
-        Creates one row panel + widgets and returns a row-dict.
-        Does NOT append to sec["rows"] or add to form.Controls – caller does that.
-        """
-        color_ref = [color_default]
-        row_idx   = len(sec["rows"])   # index this row will occupy after append
-        row_bg    = ROW_A if row_idx % 2 == 0 else ROW_B
-
-        # ── widgets ──
-        name_tb = _input_tb(name_default)
-        name_tb.Location = Drawing.Point(4, (ROW_H - 22) // 2)
-        name_tb.Width    = COL1_W - 8
+        name_tb = _place(grid, TextBox(), 0)
+        name_tb.Text = name
 
         if sec["is_classification"]:
-            col2_widget = _classification_combo(linked_classifications, preselect=col2_default)
+            widget = ComboBox()
+            for item in classifications:
+                widget.Items.Add(item)
+            if value in classifications:
+                widget.SelectedItem = value
+            elif widget.Items.Count > 0:
+                widget.SelectedIndex = 0
         else:
-            col2_widget = _input_tb(col2_default)
-        col2_widget.Location = Drawing.Point(COL1_W, (ROW_H - col2_widget.Height) // 2)
-        col2_widget.Width    = COL2_W - 8
+            widget = TextBox()
+            widget.Text = value
+        _place(grid, widget, 1)
 
-        swatch_btn = WinForms.Button()
-        swatch_btn.Size      = Drawing.Size(SWATCH_W - 4, ROW_H - 10)
-        swatch_btn.BackColor = color_default
-        swatch_btn.FlatStyle = WinForms.FlatStyle.Flat
-        swatch_btn.FlatAppearance.BorderColor = BORDER_CLR
-        swatch_btn.FlatAppearance.BorderSize  = 1
-        swatch_btn.Text      = ""
-        swatch_btn.Cursor    = WinForms.Cursors.Hand
-        swatch_x             = COL1_W + COL2_W + 2
-        swatch_btn.Location  = Drawing.Point(swatch_x, (ROW_H - swatch_btn.Height) // 2)
+        swatch = _place(grid, Button(), 2)
+        swatch.Style = swatch_style
+        swatch.Background = color_brush(color)
+        swatch.ToolTip = color
 
-        del_btn = WinForms.Button()
-        del_btn.Text      = u"\u00d7"   # ×
-        del_btn.Size      = Drawing.Size(DEL_W - 2, ROW_H - 10)
-        del_btn.Location  = Drawing.Point(swatch_x + SWATCH_W, (ROW_H - del_btn.Height) // 2)
-        del_btn.BackColor = Drawing.Color.FromArgb(58,  30,  40)   # dark red-tinted surface
-        del_btn.ForeColor = Drawing.Color.FromArgb(243, 139, 168)  # #FF8389 Catppuccin red
-        del_btn.FlatStyle = WinForms.FlatStyle.Flat
-        del_btn.FlatAppearance.BorderColor = Drawing.Color.FromArgb(100, 60, 75)
-        del_btn.Font      = FONT_BOLD
-        del_btn.Cursor    = WinForms.Cursors.Hand
+        remove = _place(grid, Button(), 3)
+        remove.Style = icon_style
+        remove.Content = u"\uE711"          # Cancel glyph (Segoe MDL2 Assets)
+        remove.ToolTip = "Remove this filter"
 
-        row_panel = WinForms.Panel()
-        row_panel.Size      = Drawing.Size(TOTAL_W, ROW_H)
-        row_panel.BackColor = row_bg
-        for ctrl in [name_tb, col2_widget, swatch_btn, del_btn]:
-            row_panel.Controls.Add(ctrl)
+        def on_swatch(s, e, _row=row, _btn=swatch):
+            picked = pick_color(win, _row["color"][0])
+            if picked:
+                _row["color"][0] = picked
+                _btn.Background = color_brush(picked)
+                _btn.ToolTip = picked
 
-        row_dict = {
-            "name_tb":    name_tb,
-            "col2_widget": col2_widget,
-            "color_ref":  color_ref,
-            "row_panel":  row_panel,
-        }
+        def on_remove(s, e, _sec=sec, _row=row):
+            _sec["rows"].remove(_row)
+            _sec["rows_panel"].Children.Remove(_row["grid"])
 
-        # Color picker
-        def on_swatch(s, e, cr=color_ref, btn=swatch_btn):
-            dlg          = WinForms.ColorDialog()
-            dlg.Color    = cr[0]
-            dlg.FullOpen = True
-            if dlg.ShowDialog() == WinForms.DialogResult.OK:
-                cr[0]         = dlg.Color
-                btn.BackColor = dlg.Color
-        swatch_btn.Click += on_swatch
+        swatch.Click += RoutedEventHandler(on_swatch)
+        remove.Click += RoutedEventHandler(on_remove)
 
-        # Delete row
-        def on_delete(s, e, _sec=sec, _rd=row_dict):
-            _sec["rows"].remove(_rd)
-            form.Controls.Remove(_rd["row_panel"])
-            # Re-stripe remaining rows
-            for idx, rd in enumerate(_sec["rows"]):
-                rd["row_panel"].BackColor = ROW_A if idx % 2 == 0 else ROW_B
-            relayout()
-        del_btn.Click += on_delete
+        row.update({"grid": grid, "name": name_tb, "value": widget})
+        sec["rows"].append(row)
+        sec["rows_panel"].Children.Add(grid)
 
-        return row_dict
+    for cfg in SECTIONS_CONFIG:
+        sec = dict(cfg)
+        sec["rows"] = []
 
-    def _add_blank_row(sec):
-        """Called by the '+' button – adds an empty row with neutral grey colour."""
-        rd = _build_row(sec,
-                        name_default="COORD_NEW FILTER",
-                        col2_default="",
-                        color_default=Drawing.Color.FromArgb(110, 110, 110))
-        sec["rows"].append(rd)
-        form.Controls.Add(rd["row_panel"])
-        relayout()
+        card = Border()
+        card.Style = card_style
+        card.Margin = Thickness(0, 0, 0, 10)
+        body = StackPanel()
+        card.Child = body
 
-    # ── Build each section ────────────────────────────────────────────────────
-    for sec in sections:
-        # Section header
-        hdr = WinForms.Panel()
-        hdr.Size      = Drawing.Size(TOTAL_W, HDR_H)
-        hdr.BackColor = SECTION_BG
-        hdr.Controls.Add(_lbl(
-            "  " + sec["title"], 0, 0, TOTAL_W, HDR_H,
-            font=FONT_BOLD,
-            fg=Drawing.Color.FromArgb(180, 190, 254),   # #A6C8FF lavender
-            bg=Drawing.Color.Transparent
-        ))
-        form.Controls.Add(hdr)
-        sec["hdr_panel"] = hdr
+        title = TextBlock()
+        title.Style = section_style
+        title.Text = cfg["title"].upper()
+        title.Margin = Thickness(0, 0, 0, 2)
+        body.Children.Add(title)
 
-        # Optional fallback warning (classification sections only, shown once on HVAC)
-        if fallback_used and sec["show_warn"]:
-            warn = WinForms.Panel()
-            warn.Size      = Drawing.Size(TOTAL_W, 20)
-            warn.BackColor = WARN_BG
-            warn.Controls.Add(_lbl(
-                u"  \u26a0  No loaded Revit links found \u2013 showing default classification values.",
-                0, 0, TOTAL_W, 20,
-                font=FONT_WARN, fg=WARN_FG, bg=Drawing.Color.Transparent
-            ))
-            form.Controls.Add(warn)
-            sec["warn_panel"] = warn
-        else:
-            sec["warn_panel"] = None
+        sub = TextBlock()
+        sub.Style = sub_style
+        sub.FontSize = 11
+        sub.Text = cfg.get("subtitle", "")
+        sub.Margin = Thickness(0, 0, 0, 10)
+        body.Children.Add(sub)
 
-        # Column headers
-        col_hdr = WinForms.Panel()
-        col_hdr.Size      = Drawing.Size(TOTAL_W, COL_HDR_H)
-        col_hdr.BackColor = HEADER_BG
-        col_hdr.Controls.Add(_lbl("Filter Name",     4,       0, COL1_W, COL_HDR_H, fg=DIM_FG, font=FONT_BOLD))
-        col_hdr.Controls.Add(_lbl(sec["col2_label"],  COL1_W, 0, COL2_W, COL_HDR_H, fg=DIM_FG, font=FONT_BOLD))
-        col_hdr.Controls.Add(_lbl("Color",
-            COL1_W + COL2_W, 0, COL3_W, COL_HDR_H,
-            fg=DIM_FG, font=FONT_BOLD,
-            align=Drawing.ContentAlignment.MiddleCenter
-        ))
-        form.Controls.Add(col_hdr)
-        sec["col_hdr_panel"] = col_hdr
+        heads = _line()
+        heads.Margin = Thickness(0, 0, 0, 4)
+        for text, column in (("Filter name", 0), (cfg["col2_label"], 1), ("Colour", 2)):
+            head = _place(heads, TextBlock(), column)
+            head.Style = sub_style
+            head.FontSize = 11
+            head.Text = text
+        body.Children.Add(heads)
 
-        # Default rows
-        for (def_name, def_col2, def_color) in sec["default_rows"]:
-            rd = _build_row(sec, def_name, def_col2, def_color)
-            sec["rows"].append(rd)
-            form.Controls.Add(rd["row_panel"])
+        rows_panel = StackPanel()
+        body.Children.Add(rows_panel)
+        sec["rows_panel"] = rows_panel
 
-        # "+" button
-        add_btn = WinForms.Button()
-        add_btn.Text      = "+"
-        add_btn.Size      = Drawing.Size(26, 22)
-        add_btn.BackColor = Drawing.Color.FromArgb(69,  71,  90)   # #525252 muted
-        add_btn.ForeColor = Drawing.Color.FromArgb(240, 165,   0)  # #F1C21B accent
-        add_btn.FlatStyle = WinForms.FlatStyle.Flat
-        add_btn.FlatAppearance.BorderColor = Drawing.Color.FromArgb(240, 165, 0)
-        add_btn.Font      = FONT_BOLD
-        add_btn.Cursor    = WinForms.Cursors.Hand
+        for (def_name, def_value, def_color) in cfg["default_rows"]:
+            add_row(sec, def_name, def_value, def_color)
+
+        add_btn = Button()
+        add_btn.Style = ghost_style
+        add_btn.Content = "+ Add filter"
+        add_btn.HorizontalAlignment = HorizontalAlignment.Left
+        add_btn.Margin = Thickness(0, 4, 0, 0)
 
         def on_add(s, e, _sec=sec):
-            _add_blank_row(_sec)
-        add_btn.Click += on_add
+            add_row(_sec, "COORD_NEW FILTER", "", NEW_ROW_COLOR)
+        add_btn.Click += RoutedEventHandler(on_add)
+        body.Children.Add(add_btn)
 
-        form.Controls.Add(add_btn)
-        sec["add_btn"] = add_btn
+        host.Children.Add(card)
+        sections.append(sec)
 
-    # ── Footer handlers ───────────────────────────────────────────────────────
-    def on_cancel(s, e):
-        form.Close()
-
-    def on_apply(s, e):
+    def on_apply(sender, args):
         for sec in sections:
-            sec_label = sec["title"].split("(")[0].strip()
-            for i, rd in enumerate(sec["rows"]):
-                if not rd["name_tb"].Text.strip():
-                    WinForms.MessageBox.Show(
-                        "Filter name in '{}' row {} cannot be empty.".format(sec_label, i + 1),
-                        "Validation",
-                        WinForms.MessageBoxButtons.OK,
-                        WinForms.MessageBoxIcon.Warning)
+            for i, row in enumerate(sec["rows"]):
+                where = "{0}, row {1}".format(sec["title"], i + 1)
+                if not row["name"].Text.strip():
+                    msg.Text = "Give the filter a name ({0}).".format(where)
+                    row["name"].Focus()
                     return
                 if sec["is_classification"]:
-                    if rd["col2_widget"].SelectedIndex < 0:
-                        WinForms.MessageBox.Show(
-                            "Please select a System Classification for '{}' row {}.".format(sec_label, i + 1),
-                            "Validation",
-                            WinForms.MessageBoxButtons.OK,
-                            WinForms.MessageBoxIcon.Warning)
+                    if row["value"].SelectedIndex < 0:
+                        msg.Text = "Choose a System Classification ({0}).".format(where)
                         return
-                else:
-                    if not rd["col2_widget"].Text.strip():
-                        WinForms.MessageBox.Show(
-                            "Match text for '{}' row {} cannot be empty.".format(sec_label, i + 1),
-                            "Validation",
-                            WinForms.MessageBoxButtons.OK,
-                            WinForms.MessageBoxIcon.Warning)
-                        return
+                elif not row["value"].Text.strip():
+                    msg.Text = "Enter the text to look for in the type name ({0}).".format(where)
+                    row["value"].Focus()
+                    return
         confirmed[0] = True
-        form.Close()
+        HIGHLIGHT_AFTER[0] = bool(win.FindName("chkHighlight").IsChecked)
+        win.Close()
 
-    btn_cancel.Click += on_cancel
-    btn_apply.Click  += on_apply
+    win.FindName("btnApply").Click += RoutedEventHandler(on_apply)
+    win.FindName("btnCancel").Click += RoutedEventHandler(lambda s, e: win.Close())
 
-    # Initial layout + show
-    relayout()
-    form.ShowDialog()
+    enable_combo_search(win)
+    bd.show_modal(win, __revit__)
 
     if not confirmed[0]:
         return None
 
-    # Collect results
     result = []
     for sec in sections:
         filters = []
-        for rd in sec["rows"]:
+        for row in sec["rows"]:
             if sec["is_classification"]:
-                value = str(rd["col2_widget"].SelectedItem)
+                value = str(row["value"].SelectedItem)
             else:
-                value = rd["col2_widget"].Text.strip()
+                value = row["value"].Text.strip()
             filters.append({
-                "name":  rd["name_tb"].Text.strip(),
+                "name":  row["name"].Text.strip(),
                 "value": value,
-                "color": rd["color_ref"][0],
+                "color": hex_to_rgb(row["color"][0]) or (110, 110, 110),
             })
         result.append({
             "categories": sec["categories"],
@@ -674,8 +531,9 @@ if result_sections is None:
     script.exit()
 
 # 3. Create / apply all filters in one transaction
-with Transaction(doc, TOOL_NAME) as t:
-    t.Start()
+t = Transaction(doc, TOOL_NAME)
+t.Start()
+try:
     for sec in result_sections:
         for f in sec["filters"]:
             create_view_filter(
@@ -685,4 +543,9 @@ with Transaction(doc, TOOL_NAME) as t:
                 f["value"],
                 f["color"],
             )
+    if HIGHLIGHT_AFTER[0]:
+        bd_view_frame.apply_mep_highlight(active_view)   # no-op if already on
     t.Commit()
+except Exception as err:
+    t.RollBack()
+    bd.alert("The filters could not be applied, nothing was changed.\n\n{0}".format(err), TOOL_NAME)

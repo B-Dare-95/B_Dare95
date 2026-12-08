@@ -3,7 +3,8 @@
 __doc__ = """__________________________________________________
 Description:
 
-Shows every Shaft Opening as a coloured, see-through 3D volume, coloured by its Shaft Function.
+Shows every Shaft Opening as a coloured, see-through 3D volume, coloured by its BD_Shaft Function.
+If the project doesn't have the parameter yet, you're offered to create it.
 It's a live, temporary overlay: it follows your edits and disappears when you close the window. Nothing is added to the model.
 __________________________________________________
 How-to:
@@ -64,13 +65,20 @@ from pyrevit.revit import events
 from pyrevit.framework import Convert, List, Color, SolidColorBrush
 from pyrevit.compat import get_elementid_value_func
 import bd_core as bd
+import bd_shaft_param as shaft_param
+
+# Only in 3D views: the overlay is drawn in 3D
+_view = revit.uidoc.ActiveGraphicalView if revit.uidoc else None
+if not isinstance(_view, DB.View3D) or _view.IsTemplate:
+    bd.alert("3D Shafts works in 3D views only.\n\nOpen a 3D view and click the button again.",
+             u"3D Shafts", exit=True)
 
 get_elementid_value = get_elementid_value_func()
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-FUNC_PARAM_NAME = "Shaft Function"
+FUNC_PARAM_NAMES = (shaft_param.PARAM_NAME,) + shaft_param.LEGACY_NAMES
 UNDEFINED = "(Undefined)"
 
 SHAFT_BIC = DB.BuiltInCategory.OST_ShaftOpening
@@ -203,9 +211,14 @@ def is_shaft(element):
 
 
 def get_function_value(element):
-    """Read 'Shaft Function' as a display string, tolerant of storage type."""
+    """Read BD_Shaft Function (or the old 'Shaft Function') as a display
+    string, tolerant of storage type."""
     try:
-        param = element.LookupParameter(FUNC_PARAM_NAME)
+        param = None
+        for name in FUNC_PARAM_NAMES:
+            param = element.LookupParameter(name)
+            if param is not None:
+                break
         if param is not None:
             value = None
             if param.StorageType == DB.StorageType.String:
@@ -1238,6 +1251,9 @@ def doc_changed(sender, args):
 # ---------------------------------------------------------------------------
 # Initialization - only ever reached on the first click
 # ---------------------------------------------------------------------------
+# Shafts are coloured by function: offer to add BD_Shaft Function first.
+shaft_param.ensure(revit.doc, "3D Shafts")
+
 saved_colors, saved_transparency = load_prefs()
 
 server = revit.dc3dserver.Server(register=False)

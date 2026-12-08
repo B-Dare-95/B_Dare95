@@ -3,11 +3,11 @@
 __doc__ = """__________________________________________________
 Description:
 
-Copies the Shaft Function value from one shaft to as many other shafts as you click.
+Copies the BD_Shaft Function value from one shaft to as many other shafts as you click.
+If the project doesn't have the parameter yet, you're offered to create it.
 __________________________________________________
 How-to:
 
--> Make sure the project has the Shaft Function parameter
 -> Click on the button
 -> Pick the source shaft
 -> Click each shaft to match; it updates straight away
@@ -16,30 +16,36 @@ __________________________________________________
 Author: Mohamed Bedair"""
 
 from Autodesk.Revit.DB import BuiltInCategory
+from pyrevit import script
 
 import bd_core as bd
+import bd_shaft_param as shaft_param
 
 TOOL = u"Match Shaft Function"
-KEYS = [u"Shaft Function"]
 
 uidoc = __revit__.ActiveUIDocument
 doc = uidoc.Document
 only_shaft = bd.CategoryFilter(BuiltInCategory.OST_ShaftOpening)
 
+if not shaft_param.ensure(doc, TOOL):
+    script.exit()
+
 source = bd.pick_element(uidoc, u"Pick the source shaft", only_shaft)
 if source is None:
     bd.alert(u"No source shaft was picked.", TOOL, exit=True)
 
-if bd.get_param(source, u"Shaft Function") is None:
-    bd.alert(u"This project has no Shaft Function parameter.", TOOL,
-             details=u"Run Create Shaft Function first, then try again.", exit=True)
-
+value = shaft_param.get_value(source) or u""
 skipped = [0]
 
 
 def match(target):
-    failed = bd.run_transaction(doc, TOOL, lambda: bd.copy_params(source, target, KEYS))
-    if failed:
+    ok = [False]
+
+    def apply():
+        ok[0] = shaft_param.set_value(target, value)
+
+    bd.run_transaction(doc, TOOL, apply)
+    if not ok[0]:
         skipped[0] += 1
 
 

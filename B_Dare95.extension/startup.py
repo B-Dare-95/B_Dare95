@@ -857,6 +857,13 @@ except Exception:
     except Exception:
         pass
 
+# --- View frames: amber "Highlight MEP" / yellow "X-Ray Mode" around views ---
+try:
+    import bd_view_frame
+    bd_view_frame.arm(__revit__)         # noqa: F821 - injected by pyRevit
+except Exception as err:
+    logger.debug('view frame: startup failed: %s', err)
+
 # --- Native-tab panels: move B-Dare95 panels into Revit's own tabs ---
 try:
     _b95_panel_mover(__revit__)          # noqa: F821 - injected by pyRevit

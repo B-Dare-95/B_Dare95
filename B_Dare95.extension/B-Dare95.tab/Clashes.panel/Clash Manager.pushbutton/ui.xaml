@@ -62,7 +62,7 @@
                         Width="170" Style="{StaticResource AccentButton}" Margin="0,0,10,0"/>
                 <Button x:Name="ExportButton" Content="Export Results..." DockPanel.Dock="Right"
                         Width="140" Style="{StaticResource RoundButton}" Margin="10,0,0,0"/>
-                <TextBlock x:Name="ReportLabel" Text="No report loaded" Foreground="{StaticResource SubtextBrush}"
+                <TextBlock x:Name="ReportLabel" Text="No report loaded &#183; drop HTML reports here" Foreground="{StaticResource SubtextBrush}"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
             <Border BorderBrush="{StaticResource SurfaceBrush}" BorderThickness="0,0,0,1">

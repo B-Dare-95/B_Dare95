@@ -33,6 +33,7 @@ from System.Windows.Threading import Dispatcher, DispatcherFrame
 
 from pyrevit import revit, DB, UI, script
 import bd_core as bd
+import bd_shaft_param as shaft_param
 
 doc = revit.doc
 uidoc = revit.uidoc
@@ -42,10 +43,9 @@ output = script.get_output()
 # CONFIG
 # ----------------------------------------------------------------------------
 
-# Candidate names for the "Shaft Function" instance parameter. The first one
-# found on an element wins. Add your own naming variants here.
-FUNCTION_PARAM_NAMES = [
-    "Shaft Function",
+# Candidate names for the shaft function instance parameter. The first one
+# found on an element wins: BD_Shaft Function, then older names.
+FUNCTION_PARAM_NAMES = [shaft_param.PARAM_NAME] + list(shaft_param.LEGACY_NAMES) + [
     "SHAFT FUNCTION",
     "Shaft_Function",
 ]
@@ -673,6 +673,10 @@ def show_window(groups, total_groups, skipped):
 # ----------------------------------------------------------------------------
 
 def main():
+    # Shafts are grouped by their function: offer to add BD_Shaft Function
+    # when the project doesn't have it (older 'Shaft Function' still reads).
+    shaft_param.ensure(doc, "Merge Shafts")
+
     groups, total_groups, skipped = build_groups()
 
     if not groups:

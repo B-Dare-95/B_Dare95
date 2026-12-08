@@ -9,16 +9,19 @@ Edit values, delete shafts or jump to one in the model, then save everything in 
 __________________________________________________
 How-to:
 
--> Make sure the project has the Shaft Function parameter
+-> If the project has no BD_Shaft Function parameter, you're offered to create it
 -> Click on the button
 -> Edit levels, offsets or Shaft Function right in the table
+-> Click a row to draw that shaft in the Section pane, between the levels around it
 -> Click an ID to select and show that shaft in the model
--> Click x on a row to mark that shaft for deletion
--> Click Save Changes to apply, or Cancel to discard
+-> Click x on a row to mark that shaft for deletion (its fields lock); click it again to keep the shaft
+-> Click Apply Changes to save everything; the window stays open
+-> The Section pane also shows the names of the rooms around the shaft on each floor
 __________________________________________________
 Author: Mohamed Bedair"""
 
 # ─── IMPORTS ───────────────────────────────────────────────────────────────────
+import math
 import System
 import clr
 clr.AddReference("PresentationFramework")
@@ -29,7 +32,7 @@ from System.Collections.Generic import List
 from Autodesk.Revit.DB import (
     FilteredElementCollector, ElementCategoryFilter,
     BuiltInCategory, BuiltInParameter,
-    ElementId, Transaction, Level
+    ElementId, Transaction, Level, UnitFormatUtils, SpecTypeId, XYZ, UnitUtils
 )
 from Autodesk.Revit.UI import TaskDialog
 from pyrevit import script
@@ -39,12 +42,14 @@ import System.Windows.Controls as Controls
 import System.Windows.Media as Media
 import System.Windows.Input as WinInput
 import System.Windows.Threading as Threading
+import System.Windows.Shapes as Shapes
 from System.Windows import (
     Thickness, CornerRadius, GridLength, GridUnitType, Visibility,
     VerticalAlignment, HorizontalAlignment, TextTrimming
 )
 from bd_combo_search import enable_combo_search
 import bd_core as bd
+import bd_shaft_param as shaft_param
 
 # ─── REVIT HANDLES ─────────────────────────────────────────────────────────────
 doc   = __revit__.ActiveUIDocument.Document
@@ -75,6 +80,7 @@ ACCENT_BRUSH  = _brush(ACCENT)
 ROW_A_BRUSH   = _brush(ROW_A)
 ROW_B_BRUSH   = _brush(ROW_B)
 HDR_BRUSH     = _brush(HDR_BG)
+# Dropdown text: always black. The dropdown boxes and their lists stay light.
 DARK_BRUSH    = Media.SolidColorBrush(Media.Color.FromRgb(20, 20, 20))
 TRANS_BRUSH   = Media.Brushes.Transparent
 
@@ -161,7 +167,7 @@ def has_shaft_function_param(shafts):
     (i.e., at least one shaft element exposes the parameter definition).
     """
     for shaft in shafts:
-        if shaft.LookupParameter("Shaft Function") is not None:
+        if shaft_param.get_param(shaft) is not None:
             return True
     return False
 
@@ -184,11 +190,34 @@ def _param_offset_display(elem, bip, name_fallback):
     p = _get_param(elem, bip, name_fallback)
     if p is None:
         return u"0"
+    plain = _length_as_number(p.AsDouble())
+    if plain is not None:
+        return plain
     try:
         vs = p.AsValueString()
         return vs if vs else str(round(p.AsDouble(), 6))
     except Exception:
         return u"0"
+
+
+def _length_as_number(value_ft):
+    """Length in feet -> plain number in the project's length unit, rounded to
+    the project's accuracy, e.g. u"-1200" or u"0.15". None if it can't."""
+    try:
+        fo = doc.GetUnits().GetFormatOptions(SpecTypeId.Length)
+        value = UnitUtils.ConvertFromInternalUnits(value_ft, fo.GetUnitTypeId())
+        acc = fo.Accuracy
+        places = 0
+        if acc > 0 and acc < 1:
+            places = min(6, int(math.ceil(-math.log10(acc) - 1e-9)))
+        text = u"{0:.{1}f}".format(value, places)
+        if u"." in text:
+            text = text.rstrip(u"0").rstrip(u".")
+        if text in (u"-0", u""):
+            text = u"0"
+        return text
+    except Exception:
+        return None
 
 
 def _get_shaft_fields(elem, levels_by_id):
@@ -206,13 +235,7 @@ def _get_shaft_fields(elem, levels_by_id):
 
     to_str  = _param_offset_display(elem, BuiltInParameter.WALL_TOP_OFFSET, "Top Offset")
 
-    p_sf    = elem.LookupParameter("Shaft Function")
-    sf_val  = u""
-    if p_sf and p_sf.HasValue:
-        try:
-            sf_val = p_sf.AsString() or u""
-        except Exception:
-            pass
+    sf_val  = shaft_param.get_value(elem) or u""
 
     return bc_name, bo_str, tc_name, to_str, sf_val
 
@@ -260,21 +283,12 @@ def _apply_row_changes(row_data, elem, levels_by_name, errors):
             except Exception as ex:
                 errors.append(u"{0} \u2014 {1}: {2}".format(eid_tag, fallback_name, str(ex)[:80]))
 
-    # ── TextBox → String parameter ─────────────────────────────────────────
-    def _set_string_param(param_name, tb):
-        p = elem.LookupParameter(param_name)
-        if p is None or p.IsReadOnly:
-            return
-        try:
-            p.Set(tb.Text)
-        except Exception as ex:
-            errors.append(u"{0} \u2014 {1}: {2}".format(eid_tag, param_name, str(ex)[:80]))
-
     _set_level_param(BuiltInParameter.WALL_BASE_CONSTRAINT, "Base Constraint", row_data['bc_combo'])
     _set_offset_param(BuiltInParameter.WALL_BASE_OFFSET,    "Base Offset",     row_data['bo_tb'])
     _set_level_param(BuiltInParameter.WALL_HEIGHT_TYPE,  "Top Constraint",  row_data['tc_combo'])
     _set_offset_param(BuiltInParameter.WALL_TOP_OFFSET,     "Top Offset",      row_data['to_tb'])
-    _set_string_param("Shaft Function",                                         row_data['sf_tb'])
+    if not shaft_param.set_value(elem, row_data['sf_tb'].Text):
+        errors.append(u"{0} \u2014 {1}: could not be set".format(eid_tag, shaft_param.PARAM_NAME))
 
 
 # ─── UI ROW BUILDERS ───────────────────────────────────────────────────────────
@@ -374,6 +388,49 @@ def _make_textbox_in_border(text):
     return border, tb
 
 
+_NUMBER_CHARS = u"0123456789.-"
+
+
+def _is_number_draft(text):
+    """True for text on its way to a number: optional leading minus,
+    digits, at most one decimal point ("", "-", "12.", "-0.5" pass)."""
+    if any(c not in _NUMBER_CHARS for c in text):
+        return False
+    if text.count(u"-") > 1 or (u"-" in text and not text.startswith(u"-")):
+        return False
+    return text.count(u".") <= 1
+
+
+def _numbers_only(tb):
+    """Let *tb* take only numbers: typing, pasting and the space key."""
+    def proposed(insert):
+        start, length = tb.SelectionStart, tb.SelectionLength
+        return tb.Text[:start] + insert + tb.Text[start + length:]
+
+    def on_text_input(s, e):
+        if not _is_number_draft(proposed(e.Text)):
+            e.Handled = True
+
+    def on_key_down(s, e):
+        if e.Key == WinInput.Key.Space:
+            e.Handled = True
+
+    def on_paste(s, e):
+        try:
+            pasted = e.DataObject.GetData(System.Windows.DataFormats.UnicodeText)
+        except Exception:
+            pasted = None
+        pasted = (u"{0}".format(pasted) if pasted is not None else u"").strip()
+        if not pasted or not _is_number_draft(proposed(pasted)):
+            e.CancelCommand()
+
+    tb.PreviewTextInput += on_text_input
+    tb.PreviewKeyDown += on_key_down
+    System.Windows.DataObject.AddPastingHandler(
+        tb, System.Windows.DataObjectPastingEventHandler(on_paste))
+    tb.ToolTip = u"Numbers only, in project units"
+
+
 def _make_data_row(elem, row_idx, level_options, levels_by_id):
     """
     Build one editable data row for *elem*.
@@ -429,6 +486,7 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
 
     # ── Col 4: Base Offset (TextBox) ───────────────────────────────────────
     bo_border, bo_tb = _make_textbox_in_border(bo_str)
+    _numbers_only(bo_tb)
     Controls.Grid.SetColumn(bo_border, 4)
     grid.Children.Add(bo_border)
 
@@ -439,6 +497,7 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
 
     # ── Col 8: Top Offset (TextBox) ────────────────────────────────────────
     to_border, to_tb = _make_textbox_in_border(to_str)
+    _numbers_only(to_tb)
     Controls.Grid.SetColumn(to_border, 8)
     grid.Children.Add(to_border)
 
@@ -456,7 +515,7 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
     del_btn.FontWeight      = System.Windows.FontWeights.Bold
     del_btn.Cursor          = WinInput.Cursors.Hand
     del_btn.BorderThickness = Thickness(0)
-    del_btn.ToolTip         = u"Delete this shaft opening (applied on Save)"
+    del_btn.ToolTip         = u"Mark this shaft for deletion (applied with Apply Changes)"
     del_btn.VerticalAlignment   = VerticalAlignment.Center
     del_btn.HorizontalAlignment = HorizontalAlignment.Center
 
@@ -468,19 +527,20 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
     del_btn.Background = DEL_NORMAL_BRUSH
     del_btn.Foreground = _brush("#FF6B6B")
 
-    def _del_mouse_enter(s, e, b=del_btn, hov=DEL_HOVER_BRUSH):
-        b.Background = hov
-    def _del_mouse_leave(s, e, b=del_btn, nor=DEL_NORMAL_BRUSH):
-        b.Background = nor
+    deleted_flag = [False]
+
+    def _del_mouse_enter(s, e, b=del_btn, hov=DEL_HOVER_BRUSH, flag=deleted_flag):
+        if not flag[0]:
+            b.Background = hov
+    def _del_mouse_leave(s, e, b=del_btn, nor=DEL_NORMAL_BRUSH, flag=deleted_flag):
+        if not flag[0]:
+            b.Background = nor
 
     del_btn.MouseEnter += _del_mouse_enter
     del_btn.MouseLeave += _del_mouse_leave
 
     Controls.Grid.SetColumn(del_btn, 12)
     grid.Children.Add(del_btn)
-
-    # deleted flag — mutated by the button handler
-    deleted_flag = [False]
 
     row_data = {
         'eid':          elem.Id,
@@ -491,17 +551,329 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
         'sf_tb':        sf_tb,
         'deleted':      deleted_flag,
         'grid_ref':     grid,
+        'del_btn':      del_btn,
+        'del_normal':   DEL_NORMAL_BRUSH,
         # Combined search key: id + level names + shaft function value
         'search_key': u" ".join([id_str, bc_name, tc_name, sf_val]).lower(),
     }
 
     def _on_delete(sender, e, rd=row_data):
-        rd['deleted'][0] = True
-        rd['grid_ref'].Visibility = Visibility.Collapsed
+        # Toggle: the first click marks the shaft for deletion, the next
+        # click keeps it again. Nothing is deleted until Apply Changes.
+        rd['deleted'][0] = not rd['deleted'][0]
+        # A marked shaft is locked: no edits until it is unmarked
+        locked = rd['deleted'][0]
+        for key in ('bc_combo', 'bo_tb', 'tc_combo', 'to_tb', 'sf_tb'):
+            rd[key].IsEnabled = not locked
+            box = rd[key].Parent
+            if box is not None:
+                box.Opacity = 0.45 if locked else 1.0
+        btn = rd['del_btn']
+        if rd['deleted'][0]:
+            btn.Background = ACCENT_BRUSH
+            btn.Foreground = _brush(BG)
+            btn.ToolTip = u"Marked for deletion \u2014 click again to keep this shaft"
+        else:
+            btn.Background = rd['del_normal']
+            btn.Foreground = _brush("#FF6B6B")
+            btn.ToolTip = u"Mark this shaft for deletion (applied with Apply Changes)"
+        if rd.get('on_deleted'):
+            rd['on_deleted']()
 
     del_btn.Click += _on_delete
 
     return grid, row_data
+
+
+# ─── SECTION PANE ──────────────────────────────────────────────────────────────
+# Draws the selected shaft as a small section: the shaft between its base and
+# top, the levels from one below the base to one above the top, and the offsets
+# as dimensions. Redrawn when the row, its levels/offsets or the pane size change.
+
+FT_TO_M = 0.3048
+_UNCONNECTED = u"(Unconnected)"
+
+
+def _combo_text(combo):
+    sel = combo.SelectedItem
+    if sel is None:
+        return u""
+    return u"{0}".format(sel.Content if hasattr(sel, 'Content') else sel)
+
+
+def _parse_length(text):
+    """Offset text as typed (project units) -> feet, or None if not a number."""
+    text = (text or u"").strip()
+    if not text:
+        return 0.0
+    try:
+        ok, value = UnitFormatUtils.TryParse(doc.GetUnits(), SpecTypeId.Length, text)
+        if ok:
+            return value
+    except Exception:
+        pass
+    mm = bd.parse_mm(text, allow_negative=True)
+    return None if mm is None else bd.mm_to_ft(mm)
+
+
+def _unconnected_height(elem):
+    p = _get_param(elem, BuiltInParameter.WALL_USER_HEIGHT_PARAM, "Unconnected Height")
+    try:
+        return p.AsDouble() if p is not None else None
+    except Exception:
+        return None
+
+
+def _elev_text(ft):
+    m = ft * FT_TO_M
+    return (u"+" if m > 0.0005 else (u"\u2212" if m < -0.0005 else u"")) + u"{0:.2f}".format(abs(m))
+
+
+class SectionPane(object):
+    """Owns the Section card: caption, canvas drawing and height line."""
+
+    LEVEL_COL = 54      # px on the right for level heads and names
+    DIM_X = 32          # x of the offset dimension line
+    SHAFT_X = (40, 64)  # left / right of the shaft bar
+    ROOM_X = 68         # room names start here, right of the shaft
+    ROOM_LINE = 11      # px per room name line
+    ROOM_MAX = 2        # names shown per floor
+    ROOM_MARGIN = 0.5 / FT_TO_M   # look this far around the shaft (0.5 m)
+    ROOM_PROBE_Z = 1.0 / FT_TO_M  # probe height above the level (1 m)
+    LABEL_GAP = 22      # min px between two level names
+
+    def __init__(self, window, levels):
+        self.canvas = window.FindName("SecCanvas")
+        self.caption = window.FindName("SecCaption")
+        self.height_lbl = window.FindName("SecHeight")
+        self.levels = levels                       # sorted bottom -> top
+        self.index = dict((l.Name, i) for i, l in enumerate(levels))
+        self.ink = window.FindResource("TextBrush")
+        self.sub = window.FindResource("SubtextBrush")
+        self.faint = window.FindResource("PlaceholderBrush")
+        self.row = None
+        self.room_cache = {}
+        self.canvas.SizeChanged += lambda s, e: self.draw()
+
+    # -- rooms around the shaft ----------------------------------------------
+    def rooms_near(self, eid, level):
+        """Names of the rooms right around the shaft on *level* (host model),
+        most-touching first. Rough: probes points just outside the shaft's
+        plan bounding box, 1 m above the level."""
+        key = (_eid_int(eid), _eid_int(level.Id))
+        if key in self.room_cache:
+            return self.room_cache[key]
+        names = []
+        try:
+            box = doc.GetElement(eid).get_BoundingBox(None)
+        except Exception:
+            box = None
+        if box is not None:
+            m = self.ROOM_MARGIN
+            x0, x1 = box.Min.X - m, box.Max.X + m
+            y0, y1 = box.Min.Y - m, box.Max.Y + m
+            xm, ym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+            z = level.ProjectElevation + self.ROOM_PROBE_Z
+            hits = {}
+            order = []
+            for px, py in ((x0, y0), (xm, y0), (x1, y0), (x1, ym),
+                           (x1, y1), (xm, y1), (x0, y1), (x0, ym)):
+                try:
+                    room = doc.GetRoomAtPoint(XYZ(px, py, z))
+                except Exception:
+                    room = None
+                if room is None:
+                    continue
+                p = room.get_Parameter(BuiltInParameter.ROOM_NAME)
+                name = (p.AsString() if p is not None else None) or u""
+                name = name.strip()
+                if not name:
+                    continue
+                if name not in hits:
+                    hits[name] = 0
+                    order.append(name)
+                hits[name] += 1
+            names = sorted(order, key=lambda n: -hits[n])
+        self.room_cache[key] = names
+        return names
+
+    # -- shapes --------------------------------------------------------------
+    def _line(self, x1, y1, x2, y2, brush, thick=1.0, dash=None):
+        ln = Shapes.Line()
+        ln.X1, ln.Y1, ln.X2, ln.Y2 = x1, y1, x2, y2
+        ln.Stroke = brush
+        ln.StrokeThickness = thick
+        if dash:
+            dc = Media.DoubleCollection()
+            for d in dash:
+                dc.Add(d)
+            ln.StrokeDashArray = dc
+        self.canvas.Children.Add(ln)
+        return ln
+
+    def _text(self, text, x, y, brush, size=10, width=None, right=False):
+        tb = Controls.TextBlock()
+        tb.Text = text
+        tb.FontSize = size
+        tb.Foreground = brush
+        if width:
+            tb.Width = width
+            tb.TextTrimming = TextTrimming.CharacterEllipsis
+        if right:
+            tb.TextAlignment = System.Windows.TextAlignment.Right
+        Controls.Canvas.SetLeft(tb, x)
+        Controls.Canvas.SetTop(tb, y)
+        self.canvas.Children.Add(tb)
+        return tb
+
+    def _message(self, text):
+        self.canvas.Children.Clear()
+        self.height_lbl.Text = u""
+        self._text(text, 0, 4, self.sub, 11, max(20.0, self.canvas.ActualWidth))
+
+    # -- public --------------------------------------------------------------
+    def show(self, row_data):
+        self.row = row_data
+        self.draw()
+
+    def draw(self):
+        rd = self.row
+        if rd is None:
+            self.caption.Text = u""
+            self._message(u"Click a row to see its section.")
+            return
+        sf = rd['sf_tb'].Text.strip()
+        self.caption.Text = u"{0}{1}{2}".format(
+            _eid_int(rd['eid']), (u"  \u00b7  " + sf) if sf else u"",
+            u"  \u00b7  marked for deletion" if rd['deleted'][0] else u"")
+
+        w, h = self.canvas.ActualWidth, self.canvas.ActualHeight
+        if w < 60 or h < 60:
+            return
+        base_name, top_name = _combo_text(rd['bc_combo']), _combo_text(rd['tc_combo'])
+        if base_name not in self.index:
+            self._message(u"This shaft has no base level.")
+            return
+        bo = _parse_length(rd['bo_tb'].Text)
+        to = _parse_length(rd['to_tb'].Text)
+        if bo is None or to is None:
+            self._message(u"Check the offsets: they must be numbers.")
+            return
+
+        bi = self.index[base_name]
+        zb = self.levels[bi].Elevation + bo
+        if top_name in self.index:
+            ti = self.index[top_name]
+            zt = self.levels[ti].Elevation + to
+        else:                                       # top unconnected: base + height
+            uh = _unconnected_height(doc.GetElement(rd['eid']))
+            if uh is None:
+                self._message(u"This shaft has no top level.")
+                return
+            zt = zb + uh
+            ti = bi
+            while ti + 1 < len(self.levels) and self.levels[ti + 1].Elevation <= zt:
+                ti += 1
+        if zt < zb:
+            zb, zt = zt, zb
+
+        lo, hi = max(0, min(bi, ti) - 1), min(len(self.levels) - 1, max(bi, ti) + 1)
+        shown = self.levels[lo:hi + 1]
+        zmin = min([l.Elevation for l in shown] + [zb])
+        zmax = max([l.Elevation for l in shown] + [zt])
+        pad = max((zmax - zmin) * 0.06, 0.5)
+        zmin, zmax = zmin - pad, zmax + pad
+        top_y, bot_y = 8.0, h - 8.0
+
+        def y(z):
+            return top_y + (zmax - z) / (zmax - zmin) * (bot_y - top_y)
+
+        self.canvas.Children.Clear()
+        line_end = w - self.LEVEL_COL
+        head_x = line_end + 5
+
+        # levels, top first so the label spacing check works downwards
+        last_label_y = [-1e9]
+        for i in range(hi, lo - 1, -1):
+            lvl = self.levels[i]
+            yy = y(lvl.Elevation)
+            key = i in (bi, ti)
+            brush = self.ink if key else self.faint
+            self._line(4, yy, line_end, yy, brush, 1.2 if key else 0.8, (5, 3))
+            ring = Shapes.Ellipse()
+            ring.Width = ring.Height = 7
+            ring.Stroke = brush
+            ring.StrokeThickness = 1
+            Controls.Canvas.SetLeft(ring, head_x - 3.5)
+            Controls.Canvas.SetTop(ring, yy - 3.5)
+            self.canvas.Children.Add(ring)
+            if key or i in (lo, hi) or (yy - last_label_y[0]) >= self.LABEL_GAP:
+                self._text(lvl.Name, head_x + 7, yy - 13, self.ink if key else self.sub, 10, self.LEVEL_COL - 12)
+                self._text(_elev_text(lvl.Elevation), head_x + 7, yy, self.faint, 9, self.LEVEL_COL - 12)
+                last_label_y[0] = yy
+
+        # shaft bar with a hatch
+        x1, x2 = self.SHAFT_X
+        yt, yb = y(zt), y(zb)
+        bar = Controls.Canvas()
+        bar.Width, bar.Height = x2 - x1, max(1.0, yb - yt)
+        bar.ClipToBounds = True
+        Controls.Canvas.SetLeft(bar, x1)
+        Controls.Canvas.SetTop(bar, yt)
+        step = 6.0
+        k = -bar.Height
+        while k < bar.Width:
+            hl = Shapes.Line()
+            hl.X1, hl.Y1, hl.X2, hl.Y2 = k, bar.Height, k + bar.Height, 0
+            hl.Stroke = self.sub
+            hl.StrokeThickness = 0.8
+            bar.Children.Add(hl)
+            k += step
+        self.canvas.Children.Add(bar)
+        frame = Shapes.Rectangle()
+        frame.Width, frame.Height = bar.Width, bar.Height
+        frame.Stroke = self.ink
+        frame.StrokeThickness = 1.6
+        Controls.Canvas.SetLeft(frame, x1)
+        Controls.Canvas.SetTop(frame, yt)
+        self.canvas.Children.Add(frame)
+
+        # offset dimensions (none when the offset is zero)
+        def dim(z_level, z_end, off):
+            if abs(off) < 1e-6:
+                return
+            a, b = y(z_level), y(z_end)
+            self._line(self.DIM_X, a, self.DIM_X, b, self.ink, 1)
+            self._line(self.DIM_X - 4, a, self.DIM_X + 4, a, self.ink, 1)
+            self._line(self.DIM_X - 4, b, self.DIM_X + 4, b, self.ink, 1)
+            self._text(bd.fmt_signed_mm(off).replace(u" mm", u""),
+                       0, (a + b) / 2 - 7, self.ink, 9, self.DIM_X - 4, right=True)
+
+        dim(self.levels[bi].Elevation, self.levels[bi].Elevation + bo, bo)
+        if top_name in self.index:
+            top_lvl = self.levels[self.index[top_name]].Elevation
+            dim(top_lvl, top_lvl + to, to)
+
+        # room names on each floor the shaft passes through (rough)
+        room_w = max(10.0, line_end - self.ROOM_X - 2)
+        for k in range(lo, hi + 1):
+            band_lo = self.levels[k].Elevation
+            band_hi = self.levels[k + 1].Elevation if k + 1 < len(self.levels) else zmax
+            if band_hi <= zb or band_lo >= zt:
+                continue
+            names = self.rooms_near(rd['eid'], self.levels[k])
+            if not names:
+                continue
+            room_px = y(max(band_lo, zmin)) - y(min(band_hi, zmax))
+            fit = int(max(0, room_px - 4) // self.ROOM_LINE)
+            shown_names = names[:min(self.ROOM_MAX, fit)]
+            base_y = y(max(band_lo, zb)) - 3
+            for n, name in enumerate(shown_names):
+                tb = self._text(name, self.ROOM_X, base_y - (n + 1) * self.ROOM_LINE,
+                                self.sub, 9, room_w)
+                tb.ToolTip = u"\n".join(names)
+
+        self.height_lbl.Text = u"Height {0:.2f} m".format((zt - zb) * FT_TO_M)
 
 
 # ─── BROWSER WINDOW ────────────────────────────────────────────────────────────
@@ -533,10 +905,11 @@ def show_shaft_browser(shafts, levels):
     # ── Header labels ──────────────────────────────────────────────────────
     title_lbl.Text  = (u"Shaft Opening Editor  \u00b7  "
                        u"{0} shaft(s) found".format(len(shafts)))
-    status_lbl.Text = (u"Click an ID to select & navigate  \u00b7  "
+    status_lbl.Text = (u"Click a row to see its section  \u00b7  "
+                       u"Click an ID to select & navigate  \u00b7  "
                        u"Edit cells directly  \u00b7  "
-                       u"\u2715 to mark for deletion  \u00b7  "
-                       u"Save Changes to commit all edits in one transaction")
+                       u"\u2715 to mark or unmark for deletion  \u00b7  "
+                       u"Apply Changes saves everything and keeps the window open")
 
     # ── Build column headers + divider (both scroll with content) ─────────
     rows_panel.Children.Add(_make_header_row())
@@ -552,11 +925,60 @@ def show_shaft_browser(shafts, levels):
     all_row_data  = []   # list of dicts (controls + metadata)
     all_row_grids = []   # parallel list of Grid widgets (for search visibility)
 
+    section = SectionPane(window, levels)
+    selected_bg = window.FindResource("HoverBrush")
+    marked_bg = _brush("#3D2020")   # same red tone as the delete button
+    current = {'row': None}
+
+    def paint_row(rd):
+        if rd['deleted'][0]:
+            rd['grid_ref'].Background = marked_bg
+        elif current['row'] is rd:
+            rd['grid_ref'].Background = selected_bg
+        else:
+            rd['grid_ref'].Background = rd['row_bg']
+
+    def select_row(rd):
+        prev = current['row']
+        current['row'] = rd
+        if prev is not None and prev is not rd:
+            paint_row(prev)
+        if rd is not None:
+            paint_row(rd)
+        section.show(rd)
+
+    def wire_row(rd):
+        # Clicking anywhere in the row shows its section; the ID click still
+        # selects and navigates in the model as before.
+        def on_row_down(s, e, _rd=rd):
+            select_row(_rd)
+
+        def on_edit(s, e, _rd=rd):
+            if current['row'] is _rd:
+                section.draw()
+
+        rd['grid_ref'].PreviewMouseLeftButtonDown += on_row_down
+        rd['bc_combo'].SelectionChanged += on_edit
+        rd['tc_combo'].SelectionChanged += on_edit
+        rd['bo_tb'].TextChanged += on_edit
+        rd['to_tb'].TextChanged += on_edit
+        rd['sf_tb'].TextChanged += on_edit
+        def on_deleted(_rd=rd):
+            paint_row(_rd)
+            if current['row'] is _rd:
+                section.draw()
+        rd['on_deleted'] = on_deleted
+
     for i, shaft in enumerate(shafts):
         grid, row_data = _make_data_row(shaft, i, level_options, levels_by_id)
+        row_data['row_bg'] = grid.Background
         rows_panel.Children.Add(grid)
         all_row_data.append(row_data)
         all_row_grids.append(grid)
+        wire_row(row_data)
+
+    if all_row_data:
+        select_row(all_row_data[0])
 
     # ── Search handler ─────────────────────────────────────────────────────
     def on_search_changed(s, e):
@@ -565,7 +987,24 @@ def show_shaft_browser(shafts, levels):
             visible = (not query) or (query in rd['search_key'])
             rg.Visibility = Visibility.Visible if visible else Visibility.Collapsed
 
-    # ── Save handler ───────────────────────────────────────────────────────
+    def refresh_row(rd, elem):
+        """Show the model's values again after Apply (units as Revit writes them)."""
+        bc_name, bo_str, tc_name, to_str, sf_val = _get_shaft_fields(elem, levels_by_id)
+        for combo, name in ((rd['bc_combo'], bc_name), (rd['tc_combo'], tc_name)):
+            for i in range(combo.Items.Count):
+                if u"{0}".format(combo.Items[i].Content) == name:
+                    combo.SelectedIndex = i
+                    break
+        rd['bo_tb'].Text = bo_str
+        rd['to_tb'].Text = to_str
+        rd['sf_tb'].Text = sf_val
+        rd['search_key'] = u" ".join([str(_eid_int(elem.Id)), bc_name, tc_name, sf_val]).lower()
+
+    def update_title():
+        title_lbl.Text = (u"Shaft Opening Editor  \u00b7  "
+                          u"{0} shaft(s) found".format(len(all_row_data)))
+
+    # ── Apply handler (keeps the window open) ──────────────────────────────
     def on_save(s, e):
         errors = []
         t = Transaction(doc, u"Edit Shaft Opening Properties")
@@ -591,8 +1030,29 @@ def show_shaft_browser(shafts, levels):
                 pass
             errors.insert(0, u"Transaction failed: " + str(tx_ex)[:100])
 
-        frame[0].Continue = False
-        window.Close()
+        # Drop the rows of shafts that are gone; show the rest as saved
+        removed = 0
+        for rd in list(all_row_data):
+            elem = doc.GetElement(rd['eid'])
+            if elem is None or not elem.IsValidObject:
+                rows_panel.Children.Remove(rd['grid_ref'])
+                idx = all_row_data.index(rd)
+                all_row_data.pop(idx)
+                all_row_grids.pop(idx)
+                removed += 1
+                if current['row'] is rd:
+                    select_row(None)
+                continue
+            if rd['deleted'][0]:        # deletion failed: keep the mark
+                continue
+            try:
+                refresh_row(rd, elem)
+            except Exception:
+                pass
+        update_title()
+        status_lbl.Text = u"Changes applied at {0}{1}".format(
+            System.DateTime.Now.ToString(u"HH:mm"),
+            (u"  \u00b7  {0} shaft(s) deleted".format(removed)) if removed else u"")
 
         if errors:
             TaskDialog.Show(
@@ -601,7 +1061,7 @@ def show_shaft_browser(shafts, levels):
                 + u"\n".join(errors[:20])
             )
 
-    # ── Cancel handler ─────────────────────────────────────────────────────
+    # ── Close handler (unapplied edits are dropped) ────────────────────────
     def on_cancel(s, e):
         frame[0].Continue = False
         window.Close()
@@ -634,14 +1094,7 @@ if not shafts:
     )
     script.exit()
 
-if not has_shaft_function_param(shafts):
-    TaskDialog.Show(
-        u"Shaft Opening Editor",
-        u'The parameter "Shaft Function" was not found on any Shaft Opening '
-        u'in this document.\n\n'
-        u'Please add it as a Shared Parameter bound to the Openings category '
-        u'via Manage \u2192 Project Parameters, then re-run this tool.'
-    )
+if not shaft_param.ensure(doc, u"Shaft Manager"):
     script.exit()
 
 levels = get_all_levels()

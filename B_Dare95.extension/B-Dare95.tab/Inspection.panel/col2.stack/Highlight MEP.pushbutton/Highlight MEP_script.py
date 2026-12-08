@@ -10,44 +10,30 @@ How-to:
 -> Open the view (3D views work best)
 -> Click on the button
 -> The view switches to Shaded and the building fades out
--> Click again to turn it off (this also clears the view's category overrides)
+-> An amber "Highlight MEP" frame marks every view that is in this mode
+-> Click again in the same view to turn it off (this also clears the view's category overrides)
+-> Each view keeps its own state
 __________________________________________________
 Author: Mohamed Bedair"""
 
 #Imports
-import json, os, codecs
-from Autodesk.Revit.DB import *
-from Autodesk.Revit.UI import *
-from Autodesk.Revit.UI.Selection import *
-from System.Collections.Generic import List
-from pyrevit import forms, revit,script
-from pyrevit import EXEC_PARAMS
+import os
+from Autodesk.Revit.DB import (BuiltInCategory, Category, DisplayStyle,
+                               OverrideGraphicSettings, Transaction)
+from Autodesk.Revit.UI import TaskDialog
+from pyrevit import script
 from pyrevit.script import toggle_icon
-from pyrevit.coreutils.ribbon import ICON_MEDIUM
+import bd_view_frame
 
 #Revit Variables
 uidoc       = __revit__.ActiveUIDocument
-doc         = __revit__.ActiveUIDocument.Document
-selection   = uidoc.Selection
-app         = __revit__.Application
+doc         = uidoc.Document
 active_view = doc.ActiveView
-output      = script.get_output()
 
 PATH_SCRIPT = os.path.dirname(__file__)
 
-def read_toggle_config():
-    """Per-user toggle state in %APPDATA%\\B_Dare95 (never in this folder)."""
-    import bd_userstate
-    return bd_userstate.flip_toggle(
-        'highlight_mep', legacy_path=os.path.join(PATH_SCRIPT, 'toggle_state.json'))
-
-TOGGLE = read_toggle_config()
-
-# ACTIVATE/DEACTIVATE ICON
-icon_on  = os.path.join(PATH_SCRIPT, 'on.png')
-icon_off = os.path.join(PATH_SCRIPT, 'off.png')
-toggle_icon(TOGGLE, icon_on, icon_off) #Change icon
-
+# Each view keeps its own state: highlighted views are switched off, others on.
+TOGGLE = not bd_view_frame.is_mep_highlighted(active_view)
 
 category_names_to_hide = [
     'Walls',
@@ -71,48 +57,77 @@ category_names_to_hide = [
     'Specialty Equipment',
     'Topography',
     'Windows',
-    'Parts',
     'Generic Models',
     'Entourage'
     ]
 
 all_categories = doc.Settings.Categories
-line_category = Category.GetCategory(doc,BuiltInCategory.OST_Lines)
+line_category = Category.GetCategory(doc, BuiltInCategory.OST_Lines)
 
-categories_to_hide = [category for category in all_categories
-                      if any(keyword.lower() in category.Name.lower() for keyword in category_names_to_hide)]
 
-override_settings = OverrideGraphicSettings()
-override_settings.SetSurfaceTransparency(95)
+def highlight_on():
+    categories_to_hide = [category for category in all_categories
+                          if any(keyword.lower() in category.Name.lower()
+                                 for keyword in category_names_to_hide)]
+    override_settings = OverrideGraphicSettings()
+    override_settings.SetSurfaceTransparency(bd_view_frame.MARKER_TRANSPARENCY)
 
-t=Transaction(doc,"MEP Highlight")
-t.Start()
-
-doc.ActiveView.DisplayStyle = DisplayStyle.Shading
-
-doc.ActiveView.SetCategoryHidden(line_category.Id, True)
-
-for category in categories_to_hide:
-    try:
-        doc.ActiveView.SetCategoryOverrides(category.Id, override_settings)
-
-    except:
-        continue
-t.Commit()
-
-reset_override = OverrideGraphicSettings()
-
-if not TOGGLE:
-    t = Transaction(doc, "Reset MEP Highlight")
-
+    t = Transaction(doc, "MEP Highlight")
     t.Start()
+    try:
+        active_view.DisplayStyle = DisplayStyle.Shading
+        active_view.SetCategoryHidden(line_category.Id, True)
+        for category in categories_to_hide:
+            try:
+                active_view.SetCategoryOverrides(category.Id, override_settings)
+            except Exception:
+                continue
+        if bd_view_frame.is_xray_by_category(active_view):
+            # X-Ray by Category is on too: frame reads "X-Ray Mode + Highlight MEP"
+            bd_view_frame.mark_xray(active_view, True, with_mep=True)
+        t.Commit()
+    except Exception as err:
+        t.RollBack()
+        TaskDialog.Show("Highlight MEP", "Could not highlight MEP in this view.\n\n{0}".format(err))
+        return False
+    return True
 
-    doc.ActiveView.DisplayStyle = DisplayStyle.ShadingWithEdges
 
-    for category in all_categories:
+def highlight_off():
+    reset_override = OverrideGraphicSettings()
+    t = Transaction(doc, "Reset MEP Highlight")
+    t.Start()
+    try:
+        active_view.DisplayStyle = DisplayStyle.ShadingWithEdges
         try:
-
-            doc.ActiveView.SetCategoryOverrides(category.Id, reset_override)
-        except:
+            active_view.SetCategoryHidden(line_category.Id, False)
+        except Exception:
             pass
-    t.Commit()
+        for category in all_categories:
+            try:
+                active_view.SetCategoryOverrides(category.Id, reset_override)
+            except Exception:
+                pass
+        # all overrides are cleared, so any X-Ray by Category marker goes too
+        bd_view_frame.mark_xray(active_view, False)
+        t.Commit()
+    except Exception as err:
+        t.RollBack()
+        TaskDialog.Show("Highlight MEP", "Could not switch Highlight MEP off in this view.\n\n{0}".format(err))
+        return False
+    return True
+
+
+done = highlight_on() if TOGGLE else highlight_off()
+state_now = TOGGLE if done else not TOGGLE
+
+# Button icon shows the active view's state.
+icon_on = bd_view_frame.icon_path(PATH_SCRIPT, True)
+icon_off = bd_view_frame.icon_path(PATH_SCRIPT, False)
+toggle_icon(state_now, icon_on, icon_off)
+
+# Let the view frame keep this icon in step when switching views.
+try:
+    bd_view_frame.remember_button(script.get_button(), PATH_SCRIPT)
+except Exception:
+    pass

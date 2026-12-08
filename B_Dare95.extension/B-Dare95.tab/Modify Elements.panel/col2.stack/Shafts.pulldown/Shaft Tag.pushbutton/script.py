@@ -3,12 +3,14 @@
 __doc__ = """__________________________________________________
 Description:
 
-Writes each shaft's Shaft Function value as a text note in its bottom-left corner, in all the plan views you check.
+Writes each shaft's BD_Shaft Function value as a text note in its bottom-left corner, in all the plan views you check.
+A shaft drawn with several separate outlines gets a note on every outline; holes inside an outline are not tagged.
 Only shafts cut by the view's cut plane are tagged, from your model and from loaded links.
 __________________________________________________
 How-to:
 
 -> Click on the button
+-> If the project has no BD_Shaft Function parameter, you're offered to create it
 -> Keep or uncheck Include shafts from linked models
 -> Check the plan views to tag (search to filter)
 -> Pick a text note type
@@ -35,11 +37,12 @@ from Autodesk.Revit.DB import (
     BuiltInCategory, BuiltInParameter, ElementId,
     TextNote, TextNoteOptions, HorizontalTextAlignment,
     TextNoteType, Transaction, PlanViewPlane, Level, XYZ,
-    RevitLinkInstance, Transform
+    RevitLinkInstance, Transform, ElementClassFilter, Sketch
 )
 from pyrevit import script
 from bd_combo_search import enable_combo_search
 import bd_core as bd
+import bd_shaft_param as shaft_param
 
 # ─────────────────────────────────────────────────────────────────────
 # Revit handles
@@ -51,7 +54,7 @@ output = script.get_output()
 # ─────────────────────────────────────────────────────────────────────
 # Constants
 # ─────────────────────────────────────────────────────────────────────
-SHAFT_FUNCTION_PARAM = "Shaft Function"
+SHAFT_FUNCTION_PARAM = shaft_param.PARAM_NAME
 
 # Small inset from the bounding-box corner so the text sits inside
 # the shaft boundary rather than on its edge (in Revit feet).
@@ -175,13 +178,8 @@ def get_shaft_function(shaft):
     or None if the parameter does not exist on this shaft.
     Returns an empty string if the parameter exists but has no value.
     """
-    param = shaft.LookupParameter(SHAFT_FUNCTION_PARAM)
-    if param is None:
-        return None                         # parameter not found at all
-    val = param.AsString()
-    if val is None:
-        val = param.AsValueString() or ""   # fallback for non-string storage
-    return val
+    # BD_Shaft Function, or the old 'Shaft Function' in older models/links
+    return shaft_param.get_value(shaft)
 
 
 def validate_shaft_function_param(all_shafts):
@@ -191,7 +189,7 @@ def validate_shaft_function_param(all_shafts):
     Returns True if the parameter exists on any shaft, False otherwise.
     """
     for shaft_info in all_shafts:
-        if shaft_info['element'].LookupParameter(SHAFT_FUNCTION_PARAM) is not None:
+        if shaft_param.get_param(shaft_info['element']) is not None:
             return True
     return False
 
@@ -285,32 +283,137 @@ def shaft_visible_in_view(shaft_info, cut_elev):
 # TEXT NOTE PLACEMENT
 # ═════════════════════════════════════════════════════════════════════
 
-def get_bottom_left_position(shaft_info, view):
+# Points closer than this (feet) count as the same point when chaining
+# boundary curves into loops.
+JOIN_TOL_FT = 0.001
+
+
+def _loops_from_sketch(shaft):
+    """Boundary loops from the shaft's sketch, as lists of XYZ (shaft's own
+    coordinates). Each separate outline and each hole is one loop."""
+    loops = []
+    try:
+        sketch_ids = shaft.GetDependentElements(ElementClassFilter(Sketch))
+    except Exception:
+        return loops
+    for sid in sketch_ids:
+        sketch = shaft.Document.GetElement(sid)
+        if sketch is None:
+            continue
+        try:
+            for curve_array in sketch.Profile:
+                pts = []
+                for curve in curve_array:
+                    pts.extend(list(curve.Tessellate()))
+                if len(pts) >= 3:
+                    loops.append(pts)
+        except Exception:
+            continue
+        if loops:
+            break
+    return loops
+
+
+def _same_point(a, b):
+    return a.DistanceTo(b) < JOIN_TOL_FT
+
+
+def _loops_from_boundary_curves(shaft):
+    """Fallback: chain the shaft's BoundaryCurves into closed loops."""
+    try:
+        segments = [list(c.Tessellate()) for c in shaft.BoundaryCurves]
+    except Exception:
+        return []
+    segments = [s for s in segments if len(s) >= 2]
+    loops = []
+    while segments:
+        loop = segments.pop(0)
+        grew = True
+        while grew and not _same_point(loop[0], loop[-1]):
+            grew = False
+            for i, seg in enumerate(segments):
+                if _same_point(loop[-1], seg[0]):
+                    loop.extend(seg[1:])
+                elif _same_point(loop[-1], seg[-1]):
+                    loop.extend(list(reversed(seg))[1:])
+                else:
+                    continue
+                segments.pop(i)
+                grew = True
+                break
+        if len(loop) >= 3:
+            loops.append(loop)
+    return loops
+
+
+def _inside(pt, poly):
+    """Even-odd point-in-polygon test in plan (XY)."""
+    x, y = pt.X, pt.Y
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        if (a.Y > y) != (b.Y > y):
+            cross_x = a.X + (y - a.Y) * (b.X - a.X) / (b.Y - a.Y)
+            if x < cross_x:
+                inside = not inside
+    return inside
+
+
+def outer_loops(shaft):
+    """The shaft's separate outlines (holes left out), each as a list of XYZ
+    in the shaft's own coordinates. Empty when the outline can't be read."""
+    loops = _loops_from_sketch(shaft) or _loops_from_boundary_curves(shaft)
+    result = []
+    for i, loop in enumerate(loops):
+        probe = loop[0]
+        depth = sum(1 for j, other in enumerate(loops)
+                    if j != i and _inside(probe, other))
+        if depth % 2 == 0:          # inside an even number of loops: an outline
+            result.append(loop)
+    return result
+
+
+def _corner_in_view(points, view):
+    """Inner bottom-left corner of *points* as seen in *view* (host XYZ),
+    inset by INSET_FT, on the view's level."""
+    right, up = view.RightDirection, view.UpDirection
+    min_r = min(p.DotProduct(right) for p in points)
+    min_u = min(p.DotProduct(up) for p in points)
+    corner = right.Multiply(min_r + INSET_FT).Add(up.Multiply(min_u + INSET_FT))
+    elev = view.GenLevel.Elevation if view.GenLevel else 0.0
+    return XYZ(corner.X, corner.Y, elev)
+
+
+def get_tag_positions(shaft_info, view):
     """
-    Returns an XYZ point (in HOST coordinates) at the inner bottom-left
-    corner of the shaft's model-space bounding box, offset inward by
-    INSET_FT, then mapped through the shaft's link transform.
+    One text note position per separate outline of the shaft: the inner
+    bottom-left corner of that outline as seen in the view, in HOST
+    coordinates. A single-outline shaft gets one position, as before.
 
-    IMPORTANT: We deliberately pass None (not the view) to get_BoundingBox.
-    Passing a non-active view forces Revit to regenerate graphics for that
-    view on every call, causing the 'Generating Graphics for View' infinite
-    loop. The model-space bbox gives identical X/Y results for a plan view
-    and requires no view regeneration.
+    Falls back to the corner of the shaft's model bounding box when the
+    outline can't be read.
 
-    Returns None if no bounding box is available.
+    IMPORTANT: get_BoundingBox is called with None (not the view). Passing a
+    non-active view forces Revit to regenerate that view's graphics on every
+    call ('Generating Graphics for View' loop).
     """
     shaft     = shaft_info['element']
     transform = shaft_info['transform']
 
+    positions = []
+    for loop in outer_loops(shaft):
+        host_pts = [transform.OfPoint(p) for p in loop]
+        positions.append(_corner_in_view(host_pts, view))
+    if positions:
+        return positions
+
     bbox = shaft.get_BoundingBox(None)
     if not bbox:
-        return None
-
-    local_pt = XYZ(bbox.Min.X + INSET_FT, bbox.Min.Y + INSET_FT, bbox.Min.Z)
-    host_pt  = transform.OfPoint(local_pt)
-
-    elev = view.GenLevel.Elevation if view.GenLevel else 0.0
-    return XYZ(host_pt.X, host_pt.Y, elev)
+        return []
+    corners = [transform.OfPoint(XYZ(x, y, bbox.Min.Z))
+               for x in (bbox.Min.X, bbox.Max.X) for y in (bbox.Min.Y, bbox.Max.Y)]
+    return [_corner_in_view(corners, view)]
 
 # ═════════════════════════════════════════════════════════════════════
 # PER-VIEW PROCESSING  (called inside an active Transaction)
@@ -320,7 +423,7 @@ def process_view(view, shafts_to_use, text_type_id):
     """
     For every shaft (host or linked) visible in this view that has a
     non-empty 'Shaft Function' parameter value, place a left-aligned
-    Text Note at the inner bottom-left of the shaft boundary.
+    Text Note at the inner bottom-left of each of its outlines.
 
     Returns a tuple (placed, skipped_no_value, skipped_no_bbox)
     """
@@ -344,23 +447,24 @@ def process_view(view, shafts_to_use, text_type_id):
             skipped_no_value += 1
             continue
 
-        # 3. Resolve text note position (host coordinates)
-        pos = get_bottom_left_position(shaft_info, view)
-        if not pos:
+        # 3. Resolve one position per outline (host coordinates)
+        positions = get_tag_positions(shaft_info, view)
+        if not positions:
             skipped_no_bbox += 1
             continue
 
-        # 4. Create text note
-        try:
-            opts = TextNoteOptions(text_type_id)
-            opts.HorizontalAlignment = HorizontalTextAlignment.Left
-            TextNote.Create(doc, view.Id, pos, func_value, opts)
-            placed += 1
-        except Exception as tex:
-            output.print_md(
-                "  ⚠ Text note failed — shaft `{}` ({}) in **{}**: {}".format(
-                    safe_id_int(shaft.Id), shaft_info['link_name'],
-                    view.Name, str(tex)))
+        # 4. Create one text note per outline
+        for pos in positions:
+            try:
+                opts = TextNoteOptions(text_type_id)
+                opts.HorizontalAlignment = HorizontalTextAlignment.Left
+                TextNote.Create(doc, view.Id, pos, func_value, opts)
+                placed += 1
+            except Exception as tex:
+                output.print_md(
+                    "  ⚠ Text note failed — shaft `{}` ({}) in **{}**: {}".format(
+                        safe_id_int(shaft.Id), shaft_info['link_name'],
+                        view.Name, str(tex)))
 
     return placed, skipped_no_value, skipped_no_bbox
 
@@ -479,7 +583,9 @@ def main():
             "Shaft Function Tag")
         return
 
-    # ── Pre-flight: validate that the parameter exists on at least one shaft
+    # ── Pre-flight: offer to add the parameter to this project, then make
+    #    sure at least one shaft (host or linked) carries it
+    shaft_param.ensure(doc, "Shaft Tag")
     if not validate_shaft_function_param(all_shafts):
         bd.alert(
             'The parameter "{}" was not found on any Shaft Opening '

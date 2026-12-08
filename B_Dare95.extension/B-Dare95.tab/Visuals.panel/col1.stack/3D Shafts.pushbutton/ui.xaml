@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window FontSize="12" FontFamily="Segoe UI" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="3D Shafts - Live Visualizer"
         Height="640" Width="470" MinHeight="520" MinWidth="420"
@@ -11,14 +11,14 @@
       <Setter Property="Background" Value="{StaticResource MutedBrush}"/>
       <Setter Property="FontFamily" Value="Segoe UI"/>
       <Setter Property="FontSize" Value="11"/>
-      <Setter Property="Height" Value="28"/>
+      <Setter Property="Height" Value="30"/>
       <Setter Property="Margin" Value="0,0,6,0"/>
-      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="Padding" Value="12,0"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="bd" Background="{TemplateBinding Background}"
-                    CornerRadius="4" Padding="{TemplateBinding Padding}">
+                    CornerRadius="6" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center"
                                 VerticalAlignment="Center"/>
             </Border>

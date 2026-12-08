@@ -48,8 +48,8 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="Plan Views" Foreground="#C6C6C6" FontWeight="SemiBold"/>
-            <Button Grid.Column="1" x:Name="SelectAllBtn" Content="Select All" Background="Transparent" BorderBrush="Transparent" Foreground="{StaticResource AccentBrush}"/>
-            <Button Grid.Column="3" x:Name="ClearAllBtn" Content="Clear All" Background="Transparent" BorderBrush="Transparent" Foreground="#8D8D8D"/>
+            <Button Grid.Column="1" x:Name="SelectAllBtn" Content="Select All" Style="{StaticResource GhostBtn}"/>
+            <Button Grid.Column="3" x:Name="ClearAllBtn" Content="Clear All" Style="{StaticResource GhostBtn}"/>
         </Grid>
 
         <Border Grid.Row="4" Background="#0D0D0D" BorderBrush="{StaticResource MutedBrush}" BorderThickness="1" CornerRadius="3" Margin="0,0,0,14">
@@ -59,11 +59,11 @@
         </Border>
 
         <TextBlock Grid.Row="5" Text="Text Note Type" Foreground="#C6C6C6" FontWeight="SemiBold" Margin="0,0,0,5"/>
-        <ComboBox Grid.Row="6" x:Name="TextTypeCombo" Height="30" Margin="0,0,0,18" Background="White" Foreground="{StaticResource BgBrush}"/>
+        <ComboBox Grid.Row="6" x:Name="TextTypeCombo" Height="30" Margin="0,0,0,18" Background="#FFFFFF" Foreground="{StaticResource BgBrush}"/>
 
         <StackPanel Grid.Row="7" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="CancelBtn" Content="Cancel" Width="90" Height="32" Margin="0,0,10,0" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"/>
-            <Button x:Name="ApplyBtn" Content="Apply" Width="90" Height="32" Background="{StaticResource AccentBrush}" Foreground="{StaticResource BgBrush}" FontWeight="Bold"/>
+            <Button x:Name="CancelBtn" Content="Cancel" Width="90" Margin="0,0,10,0" Style="{StaticResource Btn}"/>
+            <Button x:Name="ApplyBtn" Content="Apply" Width="90" Style="{StaticResource AccentBtn}"/>
         </StackPanel>
     </Grid>
 </Window>

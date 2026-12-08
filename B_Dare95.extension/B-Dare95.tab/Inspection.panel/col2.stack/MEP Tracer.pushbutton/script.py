@@ -8,10 +8,11 @@ __________________________________________________
 How-to:
 
 -> Open a 3D view
--> Click on the button
+-> Click on the button: the view switches to Highlight MEP mode
 -> Pick a pipe, duct, cable tray or conduit in a linked model
--> The branch is boxed in and highlighted
--> A count by category shows in the output window
+-> The branch is boxed in and stays selected
+-> Click the button again to trace another branch
+-> Clear the selection (Esc or click empty space) to leave Highlight MEP mode
 __________________________________________________
 Author: Mohamed Bedair"""
 
@@ -30,23 +31,7 @@ from Autodesk.Revit.UI import TaskDialog
 from Autodesk.Revit.UI.Selection import ObjectType
 import Autodesk.Revit.Exceptions as RvtEx
 from System.Collections.Generic import List
-
-# ── pyRevit output ─────────────────────────────────────────────────────────────
-try:
-    from pyrevit import script
-    output = script.get_output()
-    def log(msg):              output.print_md(msg)
-    def log_header(msg):       output.print_md("### " + msg)
-    def log_table(hdrs, rows): output.print_table(rows, columns=hdrs)
-    HAS_OUTPUT = True
-except Exception:
-    HAS_OUTPUT = False
-    _log_lines = []
-    def log(msg):        _log_lines.append(str(msg))
-    def log_header(msg): _log_lines.append("\n" + msg.upper())
-    def log_table(h, rows):
-        _log_lines.append("\t".join(h))
-        for r in rows: _log_lines.append("\t".join(str(c) for c in r))
+import bd_view_frame   # Highlight MEP on/off (amber frame drawn by startup.py)
 
 doc      = __revit__.ActiveUIDocument.Document
 uidoc    = __revit__.ActiveUIDocument
@@ -355,39 +340,6 @@ def build_selection_references(host_elems, linked_elems, link_data):
 
     return refs, skipped
 
-# ── Summary ────────────────────────────────────────────────────────────────────
-
-def log_summary(host_elems, linked_elems, terminals, selected_count, skipped):
-    """Category breakdown only — no element IDs.
-
-    Delete this function and its call in main() if you want the tool silent.
-    """
-    total_linked = sum(len(v) for v in linked_elems.values())
-
-    counts = {}
-    for e in host_elems:
-        label = cat_label(e)
-        counts[label] = counts.get(label, 0) + 1
-    for elems in linked_elems.values():
-        for e in elems:
-            label = cat_label(e)
-            counts[label] = counts.get(label, 0) + 1
-
-    log_header("MEP Branch Trace")
-    log("Host model: **{}**  ·  Linked files: **{}** ({} elements)  "
-        "·  Open terminals: **{}**".format(
-            len(host_elems), len(linked_elems), total_linked, len(terminals)))
-    log("")
-
-    if counts:
-        rows = [[cl, str(counts[cl])] for cl in sorted(counts)]
-        log_table(["Category", "Count"], rows)
-
-    log("**{} element(s) selected.**".format(selected_count))
-    if skipped:
-        log("*{} element(s) could not be turned into a selectable "
-            "reference.*".format(skipped))
-
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 def main():
@@ -410,18 +362,61 @@ def main():
         )
         return
 
+    # Highlight MEP mode. It stays on after the trace, with the branch selected,
+    # until the selection is cleared (bd_view_frame watches for that). A view
+    # that was already highlighted by the Highlight MEP button is left alone.
+    entry = bd_view_frame.tracer_entry(doc)
+    if entry is not None and entry["view_id"] != active_view.Id:
+        bd_view_frame.tracer_end(doc)          # tracer mode was on in another view
+        entry = None
+    snap = None
+    if entry is None:
+        t = Transaction(doc, "MEP Tracer - Highlight MEP")
+        t.Start()
+        try:
+            snap = bd_view_frame.apply_mep_highlight(active_view)
+            t.Commit()
+        except Exception:
+            t.RollBack()
+            snap = None
+
+    def leave_mode():
+        if entry is not None:
+            bd_view_frame.tracer_end(doc, __revit__)
+        elif snap is not None:
+            t = Transaction(doc, "MEP Tracer - Exit Highlight MEP")
+            t.Start()
+            try:
+                bd_view_frame.restore_mep_highlight(active_view, snap)
+                t.Commit()
+            except Exception:
+                t.RollBack()
+
     try:
         ref = uidoc.Selection.PickObject(
             ObjectType.LinkedElement,
-            "Pick a MEP element from a linked file to trace its branch"
+            "Pick a MEP element from a linked file to trace its branch "
+            "(Esc to leave Highlight MEP)"
         )
     except RvtEx.OperationCanceledException:
+        leave_mode()                            # Esc: nothing traced, mode off
         return
 
+    refs = trace_one(ref, active_view)
+    if refs is None:
+        leave_mode()
+        return
+    if entry is None and snap is not None:
+        bd_view_frame.tracer_begin(__revit__, active_view, snap)
+
+
+def trace_one(ref, active_view):
+    """Trace and box the branch of one picked linked element. Returns the
+    selection references for it, or None if nothing was traced."""
     link_instance = doc.GetElement(ref.ElementId)
     if not isinstance(link_instance, RevitLinkInstance):
         TaskDialog.Show("MEP Branch Tracer", "Could not resolve the linked file instance.")
-        return
+        return None
 
     link_doc    = link_instance.GetLinkDocument()
     world_xform = link_instance.GetTotalTransform()
@@ -429,7 +424,7 @@ def main():
     if link_doc is None:
         TaskDialog.Show("MEP Branch Tracer",
                         "The selected linked file is not currently loaded.")
-        return
+        return None
 
     start_elem = link_doc.GetElement(ref.LinkedElementId)
     if start_elem is None or not is_mep_element(start_elem):
@@ -439,7 +434,7 @@ def main():
             "Please select a pipe, duct, cable tray, conduit, "
             "fitting, or accessory."
         )
-        return
+        return None
 
     link_data = get_link_data()
     if link_instance.Id not in link_data:
@@ -464,24 +459,21 @@ def main():
     if total == 0:
         TaskDialog.Show("MEP Branch Tracer",
                         "No connected elements were found from the selected element.")
-        return
+        return None
 
     bbox = compute_world_bbox(host_elems, linked_elems, link_data)
     if bbox is None:
-        log("**Warning:** Could not compute a bounding box for the traced elements.")
-        return
+        TaskDialog.Show("MEP Branch Tracer",
+                        "Could not work out the extent of the traced elements.")
+        return None
     apply_section_box(bbox, active_view)
 
     sel_refs, skipped = build_selection_references(host_elems, linked_elems, link_data)
 
-    log_summary(host_elems, linked_elems, terminals, sel_refs.Count, skipped)
-
-    if not HAS_OUTPUT:
-        TaskDialog.Show("MEP Branch Tracer", "\n".join(_log_lines[-80:]))
-
     # Selection goes last: a committed transaction can clear it.
     if sel_refs.Count:
         uidoc.Selection.SetReferences(sel_refs)
+    return sel_refs
 
 
 if __name__ == '__main__':

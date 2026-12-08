@@ -24,6 +24,8 @@
   <SolidColorBrush x:Key="CardBrush" Color="#262626"/>
   <SolidColorBrush x:Key="SurfaceBrush" Color="#393939"/>
   <SolidColorBrush x:Key="MutedBrush" Color="#525252"/>
+  <SolidColorBrush x:Key="StrokeBrush" Color="#A8A8A8"/>
+  <SolidColorBrush x:Key="HoverBrush" Color="#474747"/>
   <SolidColorBrush x:Key="TextBrush" Color="#F4F4F4"/>
   <SolidColorBrush x:Key="SubtextBrush" Color="#A8A8A8"/>
   <SolidColorBrush x:Key="PlaceholderBrush" Color="#6F6F6F"/>

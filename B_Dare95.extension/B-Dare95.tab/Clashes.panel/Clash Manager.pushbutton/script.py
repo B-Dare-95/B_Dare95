@@ -8,7 +8,8 @@ __________________________________________________
 How-to:
 
 -> Click on the button
--> Click Load HTML Reports and pick one or more reports
+-> Click Load HTML Reports and pick one or more reports,
+   or drag and drop the HTML files onto the window
 -> Click a clash, then Focus (zoom to it) or Isolate (hide the rest)
 -> In a 3D view, Create Clash Box boxes in the clash point
 -> Check Solved or Approved as you go
@@ -381,7 +382,7 @@ from System.Collections.Generic import List
 from System.Diagnostics import Process
 from System.Windows import (
     RoutedEventHandler, Thickness, CornerRadius, VerticalAlignment, HorizontalAlignment, TextTrimming,
-    Point,
+    Point, DataFormats, DragDropEffects, DragEventHandler,
 )
 from System.Windows.Controls import (
     SelectionChangedEventHandler,
@@ -1870,7 +1871,7 @@ def run():
         clear_details()
         update_summary(report)
         if report is None:
-            report_label.Text = "No report loaded"
+            report_label.Text = u"No report loaded \u00b7 drop HTML reports here"
             refresh_list()
             style_tabs()
             set_status("Ready.")
@@ -1986,7 +1987,12 @@ def run():
             return
         if isinstance(picked, basestring):
             picked = [picked]
+        load_paths(picked)
 
+    def load_paths(picked):
+        """Opens (or re-reads, if already open) each report path in turn."""
+        if busy[0]:
+            return
         loaded, reloaded, empty, failed = [], [], [], []
         busy[0] = True
         load_button.IsEnabled = False
@@ -2045,6 +2051,66 @@ def run():
             problems.append(u"Could not be read:\n  " + u"\n  ".join(failed))
         if problems:
             bd.alert(u"\n\n".join(problems), u"Clash Manager")
+
+    # ------------------------------------------------------------ drag and drop
+    # HTML reports dragged from Explorer onto any part of the window open the
+    # same way as Load HTML Reports. Preview events on the window, so the text
+    # box doesn't take the drop as text; anything that isn't an HTML file is
+    # left alone.
+    REPORT_EXTS = (".html", ".htm")
+    NO_DROP = getattr(DragDropEffects, "None")   # "None" is a keyword in Python
+    drag_note = [None]
+
+    def dropped_reports(args):
+        if not args.Data.GetDataPresent(DataFormats.FileDrop):
+            return []
+        paths = args.Data.GetData(DataFormats.FileDrop) or []
+        return [p for p in paths
+                if os.path.isfile(p) and os.path.splitext(p)[1].lower() in REPORT_EXTS]
+
+    def on_drag_over(sender, args):
+        if not args.Data.GetDataPresent(DataFormats.FileDrop):
+            return
+        paths = dropped_reports(args)
+        if paths and not busy[0]:
+            args.Effects = DragDropEffects.Copy
+            if drag_note[0] is None:
+                drag_note[0] = status_label.Text
+            set_status(u"Drop to open {0} report(s).".format(len(paths)))
+        else:
+            args.Effects = NO_DROP
+        args.Handled = True
+
+    def end_drag_note():
+        if drag_note[0] is not None:
+            set_status(drag_note[0])
+            drag_note[0] = None
+
+    def on_drag_leave(sender, args):
+        end_drag_note()
+
+    def on_drop(sender, args):
+        if not args.Data.GetDataPresent(DataFormats.FileDrop):
+            return
+        args.Handled = True
+        end_drag_note()
+        paths = dropped_reports(args)
+        if not paths:
+            set_status(u"Only HTML clash reports can be dropped here.")
+            return
+        if busy[0]:
+            return
+        # Load after the drop has finished, so Explorer isn't held waiting
+        # while a large report is parsed.
+        window.Dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            Action(lambda: safe_handler(lambda s, a: load_paths(paths))(None, None)))
+
+    window.AllowDrop = True
+    window.PreviewDragEnter += DragEventHandler(safe_handler(on_drag_over))
+    window.PreviewDragOver += DragEventHandler(safe_handler(on_drag_over))
+    window.PreviewDragLeave += DragEventHandler(safe_handler(on_drag_leave))
+    window.PreviewDrop += DragEventHandler(safe_handler(on_drop))
 
     # ------------------------------------------------------------ export
     def on_export_click(sender, args):

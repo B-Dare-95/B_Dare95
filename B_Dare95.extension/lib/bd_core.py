@@ -705,6 +705,35 @@ def load_window(path, name="ui.xaml", replace=None):
         raise Exception(u"{0}: {1}".format(os.path.basename(full), ex))
 
 
+def theme_dictionary():
+    """bd_theme.xaml as a live ResourceDictionary (IBM Carbon, dark)."""
+    import clr
+    clr.AddReference("PresentationFramework")
+    from System.Windows.Markup import XamlReader
+    return XamlReader.Parse(_read_text(_THEME_FILE))
+
+
+def apply_theme(window):
+    """Give a window built in Python code (no ui.xaml) the shared B-Dare95
+    look: the bd_theme.xaml brushes and styles in its resources (so
+    FindResource("Btn"), "AccentBtn", "Card"... work and the implicit
+    TextBox / CheckBox / ScrollBar styles apply), plus the standard window
+    colours and font.
+
+        class MyWindow(Window):
+            def __init__(self):
+                bd.apply_theme(self)
+    """
+    import clr
+    clr.AddReference("PresentationFramework")
+    from System.Windows.Media import FontFamily
+    window.Resources.MergedDictionaries.Add(theme_dictionary())
+    window.Background = window.FindResource("BgBrush")
+    window.Foreground = window.FindResource("TextBrush")
+    window.FontFamily = FontFamily("Segoe UI")
+    window.FontSize = 12
+    return window
+
 def show_modal(window, owner=None):
     """Show a window and wait here until it is closed (the extension's
     replacement for ShowDialog).

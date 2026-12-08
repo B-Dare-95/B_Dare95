@@ -3,14 +3,18 @@ __doc__ = """__________________________________________________
 Description:
 
 Splits a multi-layer wall into separate walls, one per layer or group of layers you choose. Each new wall sits exactly where its layers were.
-Doors and windows move onto the one wall you pick as host, and each new wall gets its own wall type.
+Doors and windows move onto the one wall you pick as host, and each new wall gets its own wall type
+(or an existing type of the same thickness). Layers can be removed, leaving their space empty.
+Joins with other elements and dimensions to the wall are restored on the new walls where possible.
 __________________________________________________
 How-to:
 
 -> Click on the button and pick a wall
--> Click the layers to split, link neighbours to keep them together
+-> Click the layers to split, link neighbours to keep them together,
+   click the x on a layer to remove it (it is not built and its space stays empty)
 -> Pick which new wall hosts the doors and windows
--> Name the new wall types, choose this wall or all of its type
+-> Name the new wall types, or pick an existing type of the same thickness,
+   choose this wall or all of its type
 -> Click Confirm to create the walls
 __________________________________________________
 Author: Mohamed Bedair
@@ -39,7 +43,7 @@ from System.Windows import (Window, WindowStartupLocation, SizeToContent,
                              Rect as WpfRect, Point as WpfPoint)
 from System.Windows.Controls import (Grid, ColumnDefinition, Border, StackPanel,
                                       Button, Orientation, TextBlock, ScrollViewer,
-                                      TextBox)
+                                      TextBox, ComboBox, ComboBoxItem)
 from System.Windows.Media import (SolidColorBrush, Color,
                                    DrawingBrush, DrawingGroup, GeometryDrawing,
                                    Pen, TileMode, BrushMappingMode,
@@ -64,6 +68,8 @@ app   = __revit__.Application
 TOL       = 1e-9    # internal-unit tolerance for width comparisons
 POS_TOL   = 0.001   # ft (~0.3 mm) - "is this element where it should be?"
 MATCH_TOL = 0.0033  # ft (~1 mm)   - pairing a copied insert with its original
+SAME_WIDTH = 0.01 / 304.8   # ft (0.01 mm) - "the same thickness" for existing types
+FACE_TOL  = 0.0033  # ft (~1 mm)   - a new wall face lying where the old face was
 DEBUG     = False   # True -> print per-group span report to the pyRevit console
 
 
@@ -135,6 +141,7 @@ class LayerData(object):
         self.mat_name  = 'Empty'
         self.color     = Color.FromRgb(180, 180, 180)
         self.is_split  = False
+        self.removed   = False   # x clicked: not built, its space stays empty
         self.pattern   = FUNC_PATTERN.get(layer.Function, 'diagonal')
 
         if get_id_value(layer.MaterialId) != get_id_value(ElementId.InvalidElementId):
@@ -156,19 +163,25 @@ class LayerData(object):
 # ║  ║ ║║  ║ ║║ ║╠╦╝╚═╗  ╠═╝╠═╣║  ║╣  ║  ║ ║╣
 # ╚═╝╚═╝╩═╝╚═╝╚═╝╩╚═╚═╝  ╩  ╩ ╩╩═╝╚═╝ ╩  ╩ ╚═╝  PALETTE
 #====================================================================================================
-C_BG           = Color.FromRgb(0x1E, 0x1E, 0x2E)
-C_CARD         = Color.FromRgb(0x2A, 0x2A, 0x3C)
-C_SURFACE      = Color.FromRgb(0x31, 0x32, 0x44)
-C_MUTED        = Color.FromRgb(0x45, 0x47, 0x5A)
-C_TEXT         = Color.FromRgb(0xCD, 0xD6, 0xF4)
-C_SUBTEXT      = Color.FromRgb(0xA6, 0xAD, 0xC8)
-C_ACCENT       = Color.FromRgb(0xF0, 0xA5, 0x00)
-C_SPLIT_BG     = Color.FromRgb(0x1A, 0x3A, 0x55)
+C_BG           = Color.FromRgb(0x16, 0x16, 0x16)   # IBM Carbon (lib/bd_theme.xaml)
+C_CARD         = Color.FromRgb(0x26, 0x26, 0x26)
+C_SURFACE      = Color.FromRgb(0x39, 0x39, 0x39)
+C_MUTED        = Color.FromRgb(0x52, 0x52, 0x52)
+C_TEXT         = Color.FromRgb(0xF4, 0xF4, 0xF4)
+C_SUBTEXT      = Color.FromRgb(0xA8, 0xA8, 0xA8)
+C_ACCENT       = Color.FromRgb(0xF1, 0xC2, 0x1B)
+# The four layer states keep their own colours (set in code, not from the
+# theme): kept grey, split blue, grouped orange, host green.
+C_KEEP         = Color.FromRgb(0x6C, 0x70, 0x86)  # kept layers - grey
+C_SPLIT_BG     = Color.FromRgb(0x37, 0x8A, 0xDD)  # split out - blue
 C_SPLIT_BORDER = Color.FromRgb(0x37, 0x8A, 0xDD)
-C_HOST_BG      = Color.FromRgb(0x0F, 0x35, 0x28)
+C_GROUP        = Color.FromRgb(0xF0, 0xA5, 0x00)  # grouped split - orange
+C_HOST_BG      = Color.FromRgb(0x1D, 0x9E, 0x75)  # host elements - green
 C_HOST_BORDER  = Color.FromRgb(0x1D, 0x9E, 0x75)
-C_CB_BG        = Color.FromRgb(0x28, 0x28, 0x38)
-C_PILL_BG      = Color.FromArgb(0xD0, 0x1E, 0x1E, 0x2E)
+C_BADGE_1      = Color.FromRgb(0xA8, 0xA8, 0xA8)   # phase badges stay grey
+C_BADGE_2      = Color.FromRgb(0x52, 0x52, 0x52)
+C_CB_BG        = Color.FromRgb(0x26, 0x26, 0x26)
+C_PILL_BG      = Color.FromArgb(0xD0, 0x16, 0x16, 0x16)
 
 MIN_H = 28
 MAX_H = 64
@@ -269,7 +282,7 @@ def make_swatch(color, size=11):
     b.Height            = size
     b.Background        = brush(color)
     b.CornerRadius      = System.Windows.CornerRadius(2)
-    b.BorderBrush       = brush(Color.FromArgb(80, 0, 0, 0))
+    b.BorderBrush       = brush(Color.FromArgb(80, 0x16, 0x16, 0x16))
     b.BorderThickness   = Thickness(1)
     b.Margin            = Thickness(0, 0, 5, 0)
     b.VerticalAlignment = VerticalAlignment.Center
@@ -292,61 +305,6 @@ def make_pill(children_list):
     return pill
 
 
-def _apply_rounded_btn_template(btn, accent=False):
-    bg_hex    = "#185FA5" if accent else "#393939"
-    hover_hex = "#0C447C" if accent else "#525252"
-    xaml = (
-        '<ControlTemplate'
-        ' xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"'
-        ' xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"'
-        ' TargetType="Button">'
-        '<Border x:Name="bd" Background="{bg}" CornerRadius="6"'
-        ' BorderBrush="{bg}" BorderThickness="1">'
-        '<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>'
-        '</Border>'
-        '<ControlTemplate.Triggers>'
-        '<Trigger Property="IsMouseOver" Value="True">'
-        '<Setter TargetName="bd" Property="Background" Value="{hv}"/>'
-        '</Trigger>'
-        '<Trigger Property="IsEnabled" Value="False">'
-        '<Setter TargetName="bd" Property="Opacity" Value="0.35"/>'
-        '</Trigger>'
-        '</ControlTemplate.Triggers>'
-        '</ControlTemplate>'
-    ).replace('{bg}', bg_hex).replace('{hv}', hover_hex)
-    try:
-        btn.Template   = Markup.XamlReader.Parse(xaml)
-        btn.Foreground = brush(Color.FromRgb(0xFF, 0xFF, 0xFF) if accent else C_TEXT)
-    except:
-        pass
-
-
-def _make_textbox_style():
-    """Return XAML-parsed Style for a dark-themed TextBox."""
-    xaml = (
-        '<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"'
-        '       TargetType="TextBox">'
-        '<Setter Property="Background"   Value="#393939"/>'
-        '<Setter Property="Foreground"   Value="#F4F4F4"/>'
-        '<Setter Property="BorderBrush"  Value="#525252"/>'
-        '<Setter Property="BorderThickness" Value="1"/>'
-        '<Setter Property="Padding"      Value="6,4,6,4"/>'
-        '<Setter Property="FontSize"     Value="12"/>'
-        '<Setter Property="CaretBrush"   Value="#F4F4F4"/>'
-        '<Setter Property="SelectionBrush" Value="#378ADD"/>'
-        '<Style.Triggers>'
-        '<Trigger Property="IsFocused" Value="True">'
-        '<Setter Property="BorderBrush" Value="#378ADD"/>'
-        '</Trigger>'
-        '</Style.Triggers>'
-        '</Style>'
-    )
-    try:
-        return Markup.XamlReader.Parse(xaml)
-    except:
-        return None
-
-
 # ╦ ╦╔═╗╔═╗
 # ║║║╠═╝╠╣
 # ╚╩╝╩  ╚   WPF Window
@@ -367,12 +325,14 @@ class LayerPickerWindow(Window):
         # cached auto-names per group key, built when entering phase 3
         self._auto_names = {}
         self.apply_to_all = [False]  # mutable container; [True] = all walls of type
+        # phase-3 choice per group key: an existing WallType id, or None = new type
+        self._type_choice = {}
 
         ws = [l.width for l in self.real_layers]
         self.min_t = min(ws) if ws else 0
         self.max_t = max(ws) if ws else 0
 
-        self._tb_style = _make_textbox_style()
+        self._tb_style = None        # TextBoxes use the theme's own TextBox style
         self._build_window()
 
     # ─────────────────────────────────────────────────────────────────────
@@ -383,7 +343,7 @@ class LayerPickerWindow(Window):
         self.Width                 = 560
         self.SizeToContent         = SizeToContent.Height
         self.WindowStartupLocation = WindowStartupLocation.CenterScreen
-        self.Background            = brush(C_BG)
+        bd.apply_theme(self)                  # shared Carbon brushes, styles and font
         self.ResizeMode            = System.Windows.ResizeMode.NoResize
 
         outer = StackPanel()
@@ -401,7 +361,7 @@ class LayerPickerWindow(Window):
         title_row.Children.Add(title_lbl)
 
         self.phase_badge      = Border()
-        self.phase_badge.CornerRadius      = System.Windows.CornerRadius(99)
+        self.phase_badge.CornerRadius      = System.Windows.CornerRadius(6)
         self.phase_badge.Padding           = Thickness(10, 3, 10, 3)
         self.phase_badge.VerticalAlignment = VerticalAlignment.Center
         self.phase_badge_text              = make_text("", 11)
@@ -420,9 +380,9 @@ class LayerPickerWindow(Window):
         self.legend_panel.Orientation = Orientation.Horizontal
         self.legend_panel.Margin      = Thickness(0, 0, 0, 10)
         for col, txt in [
-            (Color.FromRgb(0x6C, 0x70, 0x86), "Keep"),
+            (C_KEEP,                           "Keep"),
             (C_SPLIT_BORDER,                   "Split out"),
-            (C_ACCENT,                         "Grouped split"),
+            (C_GROUP,                          "Grouped split"),
             (C_HOST_BORDER,                    "Host elements"),
         ]:
             item = StackPanel(); item.Orientation = Orientation.Horizontal
@@ -450,8 +410,7 @@ class LayerPickerWindow(Window):
         scroll.Margin = Thickness(0, 0, 0, 10)
 
         canvas_border = Border()
-        canvas_border.Background   = brush(C_CARD)
-        canvas_border.CornerRadius = System.Windows.CornerRadius(8)
+        canvas_border.Style        = self.FindResource("Card")
         canvas_border.Padding      = Thickness(10)
 
         self.layer_stack             = StackPanel()
@@ -489,14 +448,13 @@ class LayerPickerWindow(Window):
         self._refresh()
 
     def _make_btn(self, text, handler, accent=False):
+        """Shared theme buttons (lib/bd_theme.xaml: Btn / AccentBtn)."""
         btn = Button()
         btn.Content   = text
-        btn.FontSize  = 13
-        btn.Padding   = Thickness(18, 7, 18, 7)
+        btn.Style     = self.FindResource("AccentBtn" if accent else "Btn")
+        btn.MinWidth  = 80
         btn.Margin    = Thickness(8, 0, 0, 0)
-        btn.Cursor    = System.Windows.Input.Cursors.Hand
         btn.Click    += handler
-        _apply_rounded_btn_template(btn, accent)
         return btn
 
     # ─────────────────────────────────────────────────────────────────────
@@ -530,6 +488,12 @@ class LayerPickerWindow(Window):
         open_split_roots = {}
 
         for ld in self.real_layers:
+            if ld.removed:
+                # not built - and the kept layers either side no longer touch
+                if kept_buf:
+                    groups.append({'type': 'kept', 'indices': list(kept_buf)})
+                    kept_buf = []
+                continue
             if not ld.is_split:
                 kept_buf.append(ld.index)
             else:
@@ -645,10 +609,84 @@ class LayerPickerWindow(Window):
         row.Children.Add(l1); row.Children.Add(lbl); row.Children.Add(l2)
         return row
 
+    def _make_remove_button(self, ld):
+        """The x at the right of a phase-1 row: removes the layer (not built,
+        its space left empty), or brings a removed layer back."""
+        b = Border()
+        b.Width = 22; b.Height = 22
+        b.CornerRadius = System.Windows.CornerRadius(4)
+        b.Background = brush(C_PILL_BG)
+        b.Margin = Thickness(0, 0, 6, 0)
+        b.VerticalAlignment = VerticalAlignment.Center
+        b.Cursor = System.Windows.Input.Cursors.Hand
+        b.ToolTip = ("Bring this layer back" if ld.removed else
+                     "Remove this layer - it is not built and its space stays empty")
+        glyph = make_text(u"\uE7A7" if ld.removed else u"\uE711", 10, C_TEXT)
+        glyph.FontFamily = System.Windows.Media.FontFamily("Segoe MDL2 Assets")
+        glyph.HorizontalAlignment = HorizontalAlignment.Center
+        b.Child = glyph
+
+        def on_remove(s, e, _ld=ld):
+            e.Handled = True
+            if not _ld.removed:
+                left = [l for l in self.real_layers if not l.removed and l is not _ld]
+                if not left:
+                    self.info_lbl.Text = "Keep at least one layer - a wall needs something to build."
+                    return
+                _ld.removed  = True
+                _ld.is_split = False
+                for k in [k for k in self.link_set if str(_ld.index) in k.split(',')]:
+                    self.link_set.discard(k)
+            else:
+                _ld.removed = False
+            self._refresh()
+
+        b.MouseLeftButtonUp += on_remove
+        return b
+
+    def _make_removed_row(self, ld, clickable_x=True):
+        """A removed layer: faded hatch, struck-through name."""
+        h = layer_height(ld.width, self.min_t, self.max_t)
+        outer = Border()
+        outer.Height = h; outer.Margin = Thickness(0, 1, 0, 1)
+        outer.CornerRadius = System.Windows.CornerRadius(5)
+        outer.BorderThickness = Thickness(1); outer.BorderBrush = brush(C_MUTED)
+        outer.ClipToBounds = True
+        outer.Background = draw_hatch_brush(ld.pattern, ld.color)
+
+        root = Grid()
+        root.ColumnDefinitions.Add(ColumnDefinition())
+        auto_cd = ColumnDefinition(); auto_cd.Width = GridLength(1, GridUnitType.Auto)
+        root.ColumnDefinitions.Add(auto_cd)
+
+        veil = Border(); veil.Background = brush(Color.FromArgb(200, C_BG.R, C_BG.G, C_BG.B))
+        Grid.SetColumnSpan(veil, 2); root.Children.Add(veil)
+
+        name = make_text(ld.label, 12, C_SUBTEXT, bold=True)
+        name.TextDecorations = System.Windows.TextDecorations.Strikethrough
+        pill = make_pill([
+            make_swatch(ld.color),
+            name,
+            make_text(u"  removed - space left empty", 11, C_SUBTEXT),
+            make_text("  {:.1f} cm".format(ld.width_cm), 11, C_SUBTEXT),
+        ])
+        pill.HorizontalAlignment = HorizontalAlignment.Right
+        pill.Margin = Thickness(0, 0, 8, 0)
+        Grid.SetColumn(pill, 0); root.Children.Add(pill)
+
+        if clickable_x:
+            x = self._make_remove_button(ld)
+            Grid.SetColumn(x, 1); root.Children.Add(x)
+
+        outer.Child = root
+        return outer
+
     def _make_p1_layer_row(self, ld, is_linked, linked_top, linked_bot):
+        if ld.removed:
+            return self._make_removed_row(ld)
         h = layer_height(ld.width, self.min_t, self.max_t)
 
-        if ld.is_split and is_linked: border_col = C_ACCENT
+        if ld.is_split and is_linked: border_col = C_GROUP
         elif ld.is_split:              border_col = C_SPLIT_BORDER
         else:                          border_col = C_MUTED
 
@@ -659,7 +697,7 @@ class LayerPickerWindow(Window):
         outer.Cursor = System.Windows.Input.Cursors.Hand; outer.ClipToBounds = True
         outer.Background = draw_hatch_brush(ld.pattern, ld.color)
 
-        if   ld.is_split and is_linked: tint_col = Color.FromArgb(100, C_ACCENT.R,    C_ACCENT.G,    C_ACCENT.B)
+        if   ld.is_split and is_linked: tint_col = Color.FromArgb(100, C_GROUP.R,    C_GROUP.G,    C_GROUP.B)
         elif ld.is_split:               tint_col = Color.FromArgb(90,  C_SPLIT_BG.R,  C_SPLIT_BG.G,  C_SPLIT_BG.B)
         else:                           tint_col = Color.FromArgb(0,   0,             0,             0)
 
@@ -667,23 +705,25 @@ class LayerPickerWindow(Window):
         col_r = ColumnDefinition(); col_r.Width = GridLength(4)
         root.ColumnDefinitions.Add(col_r)
         root.ColumnDefinitions.Add(ColumnDefinition())
+        col_x = ColumnDefinition(); col_x.Width = GridLength(1, GridUnitType.Auto)
+        root.ColumnDefinitions.Add(col_x)
 
         if tint_col.A > 0:
             tint = Border(); tint.Background = brush(tint_col)
-            Grid.SetColumnSpan(tint, 2); root.Children.Add(tint)
+            Grid.SetColumnSpan(tint, 3); root.Children.Add(tint)
 
         if linked_top:
-            tl = Border(); tl.Height = 2; tl.Background = brush(C_ACCENT)
+            tl = Border(); tl.Height = 2; tl.Background = brush(C_GROUP)
             tl.VerticalAlignment = VerticalAlignment.Top
-            Grid.SetColumnSpan(tl, 2); root.Children.Add(tl)
+            Grid.SetColumnSpan(tl, 3); root.Children.Add(tl)
 
         if linked_bot:
-            bl = Border(); bl.Height = 2; bl.Background = brush(C_ACCENT)
+            bl = Border(); bl.Height = 2; bl.Background = brush(C_GROUP)
             bl.VerticalAlignment = VerticalAlignment.Bottom
-            Grid.SetColumnSpan(bl, 2); root.Children.Add(bl)
+            Grid.SetColumnSpan(bl, 3); root.Children.Add(bl)
 
         ribbon = Border()
-        if   ld.is_split and is_linked: ribbon.Background = brush(C_ACCENT)
+        if   ld.is_split and is_linked: ribbon.Background = brush(C_GROUP)
         elif ld.is_split:               ribbon.Background = brush(C_SPLIT_BORDER)
         else:                           ribbon.Background = brush(Color.FromArgb(0, 0, 0, 0))
         ribbon.CornerRadius = System.Windows.CornerRadius(3, 0, 0, 3)
@@ -698,6 +738,9 @@ class LayerPickerWindow(Window):
         pill.HorizontalAlignment = HorizontalAlignment.Right
         pill.Margin = Thickness(0, 0, 8, 0)
         Grid.SetColumn(pill, 1); root.Children.Add(pill)
+
+        x = self._make_remove_button(ld)
+        Grid.SetColumn(x, 2); root.Children.Add(x)
 
         outer.Child = root
 
@@ -717,25 +760,26 @@ class LayerPickerWindow(Window):
         container = Grid(); container.Height = 20
 
         line = Border(); line.Width = 2
-        line.Background = brush(C_ACCENT if is_active else C_MUTED)
+        line.Background = brush(C_GROUP if is_active else C_MUTED)
         line.HorizontalAlignment = HorizontalAlignment.Center; line.Opacity = 0.6
         container.Children.Add(line)
 
         btn_b = Border()
         btn_b.Width = 22; btn_b.Height = 22
-        btn_b.CornerRadius = System.Windows.CornerRadius(11)
+        btn_b.CornerRadius = System.Windows.CornerRadius(6)
         btn_b.BorderThickness = Thickness(1.5)
         btn_b.HorizontalAlignment = HorizontalAlignment.Center
         btn_b.VerticalAlignment   = VerticalAlignment.Center
         btn_b.Cursor = System.Windows.Input.Cursors.Hand
         if is_active:
-            btn_b.Background  = brush(Color.FromRgb(0x2A, 0x22, 0x18))
-            btn_b.BorderBrush = brush(C_ACCENT)
+            btn_b.Background  = brush(Color.FromArgb(70, C_GROUP.R, C_GROUP.G, C_GROUP.B))
+            btn_b.BorderBrush = brush(C_GROUP)
         else:
             btn_b.Background  = brush(C_SURFACE)
             btn_b.BorderBrush = brush(C_MUTED)
 
-        icon = make_text(u"\U0001F517", 10)
+        icon = make_text(u"\uE71B", 11)              # Segoe MDL2 "Link" glyph (monochrome)
+        icon.FontFamily = System.Windows.Media.FontFamily("Segoe MDL2 Assets")
         icon.HorizontalAlignment = HorizontalAlignment.Center
         icon.VerticalAlignment   = VerticalAlignment.Center
         btn_b.Child = icon
@@ -754,8 +798,14 @@ class LayerPickerWindow(Window):
     # Phase 2 – host selection
     # ─────────────────────────────────────────────────────────────────────
     def _render_phase2(self):
-        for group in self._get_groups():
-            self.layer_stack.Children.Add(self._make_p2_row(group))
+        items = [(g['indices'][0], 'group', g) for g in self._get_groups()]
+        items += [(ld.index, 'removed', ld) for ld in self.real_layers if ld.removed]
+        items.sort(key=lambda it: it[0])
+        for _, kind, obj in items:
+            if kind == 'group':
+                self.layer_stack.Children.Add(self._make_p2_row(obj))
+            else:
+                self.layer_stack.Children.Add(self._make_removed_row(obj, clickable_x=False))
             sp = Border(); sp.Height = 2
             self.layer_stack.Children.Add(sp)
 
@@ -784,7 +834,7 @@ class LayerPickerWindow(Window):
             return outer
 
         elif is_linked_group:
-            border_col = C_HOST_BORDER if is_host else C_ACCENT
+            border_col = C_HOST_BORDER if is_host else C_GROUP
             outer = Border()
             outer.Margin = Thickness(0, 1, 0, 1)
             outer.CornerRadius = System.Windows.CornerRadius(5)
@@ -795,7 +845,7 @@ class LayerPickerWindow(Window):
             for li, ld in enumerate(lyrs):
                 h = layer_height(ld.width, self.min_t, self.max_t)
                 seg = self._make_hatch_row_border(h, ld, border_col,
-                          C_HOST_BG if is_host else C_ACCENT,
+                          C_HOST_BG if is_host else C_GROUP,
                           margin=False)
                 inner_stack.Children.Add(seg)
                 if li < len(lyrs) - 1:
@@ -805,7 +855,7 @@ class LayerPickerWindow(Window):
 
             badge_txt = "Grouped — {} layers  ({:.1f} cm)".format(len(lyrs), total_cm)
             badge = make_pill([make_text(badge_txt, 10,
-                                C_HOST_BORDER if is_host else C_ACCENT, bold=True)])
+                                C_HOST_BORDER if is_host else C_GROUP, bold=True)])
             badge.HorizontalAlignment = HorizontalAlignment.Center
             badge.VerticalAlignment   = VerticalAlignment.Top
             badge.Margin = Thickness(0, 4, 0, 0)
@@ -921,12 +971,9 @@ class LayerPickerWindow(Window):
 
         # ── Scope toggle ─────────────────────────────────────────────────
         toggle_card = Border()
-        toggle_card.Background      = brush(C_SURFACE)
-        toggle_card.CornerRadius    = System.Windows.CornerRadius(7)
+        toggle_card.Style           = self.FindResource("Card")
         toggle_card.Padding         = Thickness(10, 8, 10, 8)
         toggle_card.Margin          = Thickness(0, 0, 0, 10)
-        toggle_card.BorderThickness = Thickness(1)
-        toggle_card.BorderBrush     = brush(C_MUTED)
 
         toggle_inner = StackPanel()
         toggle_inner.Orientation = Orientation.Vertical
@@ -939,9 +986,10 @@ class LayerPickerWindow(Window):
         opts_row.Orientation = Orientation.Horizontal
 
         def _make_scope_opt(label, is_active):
-            b = Border()
-            b.Padding         = Thickness(14, 5, 14, 5)
-            b.CornerRadius    = System.Windows.CornerRadius(5)
+            b = Border()                          # same size / shape as the theme's Seg
+            b.Height          = 30
+            b.Padding         = Thickness(12, 0, 12, 0)
+            b.CornerRadius    = System.Windows.CornerRadius(6)
             b.Cursor          = System.Windows.Input.Cursors.Hand
             b.Background      = brush(C_ACCENT  if is_active else C_CARD)
             b.BorderBrush     = brush(C_ACCENT  if is_active else C_MUTED)
@@ -990,14 +1038,14 @@ class LayerPickerWindow(Window):
             # Outer card for this group
             card = Border()
             card.Background     = brush(C_SURFACE)
-            card.CornerRadius   = System.Windows.CornerRadius(7)
+            card.CornerRadius   = System.Windows.CornerRadius(8)
             card.Padding        = Thickness(10, 8, 10, 10)
             card.Margin         = Thickness(0, 0, 0, 8)
             card.BorderThickness = Thickness(1)
             if is_host:
                 card.BorderBrush = brush(C_HOST_BORDER)
             elif is_split_group and len(lyrs) > 1:
-                card.BorderBrush = brush(C_ACCENT)
+                card.BorderBrush = brush(C_GROUP)
             elif is_split_group:
                 card.BorderBrush = brush(C_SPLIT_BORDER)
             else:
@@ -1014,7 +1062,7 @@ class LayerPickerWindow(Window):
 
             if is_split_group and len(lyrs) > 1:
                 grp_txt = "Grouped wall  ({} layers, {:.1f} cm)".format(len(lyrs), total_cm)
-                grp_col = C_ACCENT
+                grp_col = C_GROUP
             elif is_split_group:
                 grp_txt = "Split wall  ({:.1f} cm)".format(total_cm)
                 grp_col = C_SPLIT_BORDER
@@ -1028,10 +1076,10 @@ class LayerPickerWindow(Window):
 
             if is_host:
                 host_badge = Border()
-                host_badge.Background   = brush(Color.FromRgb(0x0A, 0x28, 0x1E))
+                host_badge.Background   = brush(Color.FromArgb(60, C_HOST_BG.R, C_HOST_BG.G, C_HOST_BG.B))
                 host_badge.BorderBrush  = brush(C_HOST_BORDER)
                 host_badge.BorderThickness = Thickness(1)
-                host_badge.CornerRadius = System.Windows.CornerRadius(99)
+                host_badge.CornerRadius = System.Windows.CornerRadius(6)
                 host_badge.Padding      = Thickness(8, 2, 8, 2)
                 host_badge.VerticalAlignment = VerticalAlignment.Center
                 host_badge_txt = make_text(u"\u2693 Host", 10, C_HOST_BORDER, bold=True)
@@ -1053,7 +1101,7 @@ class LayerPickerWindow(Window):
             else:
                 # Horizontal segmented preview strip
                 strip_h = 36
-                border_col = C_HOST_BORDER if is_host else (C_ACCENT if is_split_group else C_MUTED)
+                border_col = C_HOST_BORDER if is_host else (C_GROUP if is_split_group else C_MUTED)
 
                 strip_outer = Border()
                 strip_outer.Height = strip_h
@@ -1095,17 +1143,70 @@ class LayerPickerWindow(Window):
             auto_name = self._auto_names.get(key, self._auto_name_for_group(group))
             self._auto_names[key] = auto_name
 
+            name_row = Grid()
+            name_row.ColumnDefinitions.Add(ColumnDefinition())
+            cb_cd = ColumnDefinition(); cb_cd.Width = GridLength(250)
+            name_row.ColumnDefinitions.Add(cb_cd)
+
             tb = TextBox()
             tb.Text                    = auto_name
             tb.AcceptsReturn           = False
             tb.VerticalContentAlignment = VerticalAlignment.Center
             if self._tb_style: tb.Style = self._tb_style
             tb.Margin = Thickness(0)
+
+            def on_name(s, e, _key=key):
+                # keep what was typed when the screen is redrawn
+                self._auto_names[_key] = s.Text
+            tb.TextChanged += on_name
             self._name_boxes[key] = tb
-            card_inner.Children.Add(tb)
+            Grid.SetColumn(tb, 0); name_row.Children.Add(tb)
+
+            combo = self._make_type_combo(key, total_w, tb)
+            Grid.SetColumn(combo, 1); name_row.Children.Add(combo)
+            card_inner.Children.Add(name_row)
 
             card.Child = card_inner
             self.layer_stack.Children.Add(card)
+
+    def _make_type_combo(self, key, width_ft, name_box):
+        """New type (the name on the left), or an existing wall type whose total
+        thickness matches this wall exactly - whatever its layers."""
+        combo = ComboBox()
+        combo.Height = 30
+        combo.Margin = Thickness(8, 0, 0, 0)
+        combo.VerticalContentAlignment = VerticalAlignment.Center
+        # plain ComboBoxes keep the light Windows look: black text
+        combo.Foreground = brush(Color.FromRgb(0, 0, 0))
+        combo.ToolTip = "Use the name on the left for a new type, or pick an existing type of the same thickness"
+
+        first = ComboBoxItem()
+        first.Content = u"New type (name on the left)"
+        first.Tag = None
+        combo.Items.Add(first)
+        selected = first
+        chosen = self._type_choice.get(key)
+        for name, tid, w in EXISTING_TYPES:
+            if abs(w - width_ft) > SAME_WIDTH:
+                continue
+            item = ComboBoxItem()
+            item.Content = name
+            item.Tag = tid
+            combo.Items.Add(item)
+            if chosen is not None and tid == chosen:
+                selected = item
+        if combo.Items.Count == 1:
+            first.Content = u"New type (no existing type is this thick)"
+        combo.SelectedItem = selected
+        name_box.IsEnabled = selected.Tag is None
+
+        def on_pick(s, e, _key=key, _box=name_box):
+            item = s.SelectedItem
+            tid = item.Tag if item is not None else None
+            self._type_choice[_key] = tid
+            _box.IsEnabled = tid is None
+        combo.SelectionChanged += on_pick
+        return combo
 
     # ─────────────────────────────────────────────────────────────────────
     # Header / info refresh
@@ -1114,23 +1215,29 @@ class LayerPickerWindow(Window):
         split_count = sum(1 for l in self.real_layers if l.is_split)
 
         if self.phase == 1:
-            self.phase_badge.Background      = brush(Color.FromRgb(0x1A, 0x3A, 0x55))
+            self.phase_badge.Background      = brush(C_SURFACE)
             self.phase_badge_text.Text       = "Phase 1 — select layers to split"
-            self.phase_badge_text.Foreground = brush(C_SPLIT_BORDER)
+            self.phase_badge_text.Foreground = brush(C_BADGE_1)
             self.instr_lbl.Text = (
                 "Click layers to mark them for splitting. Make sure to select all layers \neven the layers you don't intend to split"
                 u"\nWhen two adjacent split layers appear, use the \U0001F517 connector to group them into one wall."
+                u"\nClick the x on a layer to remove it: it is not built and its space stays empty."
             )
             self.legend_panel.Visibility = Visibility.Visible
             self.sec_lbl.Visibility      = Visibility.Visible
             self.next_btn.Visibility     = Visibility.Visible
             self.confirm_btn.Visibility  = Visibility.Collapsed
             self.next_btn.Content        = u"Next  \u2192"
-            self.next_btn.IsEnabled      = split_count > 0
+            removed_count = sum(1 for l in self.real_layers if l.removed)
+            self.next_btn.IsEnabled      = split_count > 0 or removed_count > 0
 
-            self.info_border.Background = brush(Color.FromRgb(0x1A, 0x2A, 0x3A))
+            self.info_border.Background = brush(C_SURFACE)
             self.info_lbl.Foreground    = brush(C_SUBTEXT)
-            if split_count == 0:
+            if split_count == 0 and removed_count:
+                self.info_lbl.Text = u"{} layer{} removed \u2192 {} output wall{}.".format(
+                    removed_count, 's' if removed_count != 1 else '',
+                    len(self._get_groups()), 's' if len(self._get_groups()) != 1 else '')
+            elif split_count == 0:
                 self.info_lbl.Text = "No layers selected — all layers will be kept as one wall."
             else:
                 groups  = [g for g in self._get_groups() if g['type'] == 'split']
@@ -1141,12 +1248,14 @@ class LayerPickerWindow(Window):
                 if linked:
                     msg += "  {} linked group{}.".format(
                         len(linked), 's' if len(linked) != 1 else '')
+                if removed_count:
+                    msg += "  {} removed.".format(removed_count)
                 self.info_lbl.Text = msg
 
         elif self.phase == 2:
-            self.phase_badge.Background      = brush(Color.FromRgb(0x0A, 0x28, 0x1E))
+            self.phase_badge.Background      = brush(C_SURFACE)
             self.phase_badge_text.Text       = "Phase 2 — pick the host layer"
-            self.phase_badge_text.Foreground = brush(C_HOST_BORDER)
+            self.phase_badge_text.Foreground = brush(C_BADGE_2)
             self.instr_lbl.Text = (
                 "Click any wall to designate it as the host for doors, windows, and openings."
             )
@@ -1157,7 +1266,7 @@ class LayerPickerWindow(Window):
             self.next_btn.Content        = u"Next  \u2192"
             self.next_btn.IsEnabled      = self.host_key is not None
 
-            self.info_border.Background = brush(Color.FromRgb(0x0A, 0x1E, 0x18))
+            self.info_border.Background = brush(C_BG)
             self.info_lbl.Foreground    = brush(C_SUBTEXT)
             if not self.host_key:
                 self.info_lbl.Text = "No host selected yet."
@@ -1178,7 +1287,7 @@ class LayerPickerWindow(Window):
                         self.info_lbl.Text = 'Host: "{}" ({}).'.format(lyrs[0].label, lyrs[0].func_label())
 
         else:  # phase 3
-            self.phase_badge.Background      = brush(Color.FromRgb(0x28, 0x1E, 0x40))
+            self.phase_badge.Background      = brush(C_SURFACE)
             self.phase_badge_text.Text       = "Phase 3 — name resulting walls"
             self.phase_badge_text.Foreground = brush(C_ACCENT)
             self.instr_lbl.Text = (
@@ -1191,7 +1300,7 @@ class LayerPickerWindow(Window):
             self.confirm_btn.Visibility  = Visibility.Visible
             self.confirm_btn.IsEnabled   = True
 
-            self.info_border.Background = brush(Color.FromRgb(0x20, 0x18, 0x30))
+            self.info_border.Background = brush(C_SURFACE)
             self.info_lbl.Foreground    = brush(C_SUBTEXT)
             groups = self._get_groups()
             self.info_lbl.Text = (
@@ -1203,8 +1312,11 @@ class LayerPickerWindow(Window):
     # Button handlers
     # ─────────────────────────────────────────────────────────────────────
     def _on_reset(self, s, e):
-        for ld in self.real_layers: ld.is_split = False
+        for ld in self.real_layers:
+            ld.is_split = False
+            ld.removed  = False
         self.link_set.clear()
+        self._type_choice.clear()
         self.phase    = 1
         self.host_key = None
         self._name_boxes.clear()
@@ -1232,10 +1344,12 @@ class LayerPickerWindow(Window):
         #     with the wrong layers.
         # Names matching an EXISTING project type are fine - that type is
         # reused on purpose (see make_wall_type_for_group).
-        groups, _, name_map, _ = self.get_result()
+        groups, _, name_map, _, type_choice = self.get_result()
         by_name = {}
         for group in groups:
             key = self._group_key(group)
+            if type_choice.get(key) is not None:
+                continue                  # an existing type is used as it is
             nm  = name_map.get(key, u'')
             lds = [self._layer_by_index(i) for i in group['indices']]
             sig = layer_signature(full_group_layers([ld for ld in lds if ld]))
@@ -1270,7 +1384,9 @@ class LayerPickerWindow(Window):
                 name_map[key] = typed
             else:
                 name_map[key] = self._auto_names.get(key, self._auto_name_for_group(group))
-        return groups, self.host_key, name_map, self.apply_to_all[0]
+        type_choice = dict((self._group_key(g), self._type_choice.get(self._group_key(g)))
+                           for g in groups)
+        return groups, self.host_key, name_map, self.apply_to_all[0], type_choice
 
 
 # ╦ ╦╔═╗╦  ╦     ╔═╗╔═╗╦  ╦╦╔╦╗
@@ -2021,8 +2137,9 @@ def align_wall_orientation(new_wall, target_ext_normal):
 
 def validate_groups(groups, real_layers):
     """
-    Every real layer belongs to exactly one contiguous group, so the group
-    spans must tile the wall thickness edge to edge. Returns (ok, report).
+    Every real layer belongs to exactly one contiguous group, or was removed,
+    so the group spans plus the removed layers must tile the wall thickness
+    edge to edge. Returns (ok, report).
     """
     lines   = []
     running = 0.0
@@ -2039,6 +2156,11 @@ def validate_groups(groups, real_layers):
                                                UnitTypeId.Centimeters)))
         running += g_w
 
+    removed = [ld for ld in real_layers if ld.removed]
+    for ld in removed:
+        lines.append('  removed {:<6} {:>8.2f} cm  (left empty)'.format(
+            ld.index, UnitUtils.ConvertFromInternalUnits(ld.width, UnitTypeId.Centimeters)))
+    running += sum(ld.width for ld in removed)
     total = sum(ld.width for ld in real_layers)
     ok    = abs(running - total) < TOL
     if not ok:
@@ -2090,6 +2212,465 @@ def join_walls(wall_list):
                     pass
 
 
+# ╦╔═╗╦╔╗╔╔═╗  ┬  ╔╦╗╦╔╦╗╔═╗╔╗╔╔═╗╦╔═╗╔╗╔╔═╗
+# ║║ ║║║║║╚═╗ ┌┼─  ║║║║║║║╣ ║║║╚═╗║║ ║║║║╚═╗
+# ╚╝╚═╝╩╝╚╝╚═╝ └┘  ═╩╝╩╩ ╩╚═╝╝╚╝╚═╝╩╚═╝╝╚╝╚═╝  restored on the new walls
+#====================================================================================================
+
+def _eid(value):
+    return bd.to_eid(value)
+
+
+def _alive(el):
+    try:
+        return el is not None and el.IsValidObject
+    except Exception:
+        return False
+
+
+def capture_joins(wall):
+    """Everything the wall is joined to, read BEFORE it is cut loose:
+       geo    - Join Geometry partners (floors, columns, roofs, walls...) and
+                whether the wall was the cutting element
+       ends   - per end: joins were allowed and the end met other walls
+       others - walls whose END joins this wall (corners and T-junctions
+                seen from their side): (wall id, end)"""
+    info = {'geo': [], 'ends': [False, False], 'others': []}
+    wid = get_id_value(wall.Id)
+
+    try:
+        for jid in JoinGeometryUtils.GetJoinedElements(doc, wall):
+            other = doc.GetElement(jid)
+            if other is None:
+                continue
+            try:
+                cutting = JoinGeometryUtils.IsCuttingElementInJoin(doc, wall, other)
+            except Exception:
+                cutting = None
+            info['geo'].append((get_id_value(jid), cutting))
+    except Exception:
+        pass
+
+    loc = wall.Location
+    for end in (0, 1):
+        try:
+            if not WallUtils.IsWallJoinAllowedAtEnd(wall, end):
+                continue
+            met = [e for e in loc.get_ElementsAtJoin(end)
+                   if e is not None and get_id_value(e.Id) != wid]
+            info['ends'][end] = bool(met)
+        except Exception:
+            pass
+
+    try:
+        bb = wall.get_BoundingBox(None)
+        pad = XYZ(1.0, 1.0, 1.0)
+        near = FilteredElementCollector(doc).OfClass(Wall).WherePasses(
+            BoundingBoxIntersectsFilter(Outline(bb.Min.Subtract(pad), bb.Max.Add(pad))))
+        for other in near:
+            if get_id_value(other.Id) == wid or not isinstance(other.Location, LocationCurve):
+                continue
+            for end in (0, 1):
+                try:
+                    met = other.Location.get_ElementsAtJoin(end)
+                    if any(e is not None and get_id_value(e.Id) == wid for e in met):
+                        info['others'].append((get_id_value(other.Id), end))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return info
+
+
+def _planar_faces(el):
+    """[PlanarFace] of an element's solids (instance geometry, model space)."""
+    opts = Options()
+    opts.ComputeReferences = False
+    opts.IncludeNonVisibleObjects = False
+    out = []
+
+    def walk(geom):
+        for obj in geom:
+            if isinstance(obj, Solid):
+                if obj.Volume > 1e-9:
+                    out.extend(f for f in obj.Faces if isinstance(f, PlanarFace))
+            elif isinstance(obj, GeometryInstance):
+                walk(obj.GetInstanceGeometry())
+    try:
+        geom = el.get_Geometry(opts)
+        if geom is not None:
+            walk(geom)
+    except Exception:
+        pass
+    return out
+
+
+def _touches(a, b):
+    """True when a face of a lies flat against a face of b: same plane,
+    facing each other, and sharing some area - e.g. two walls face to face,
+    which share a surface but no volume."""
+    faces_b = _planar_faces(b)
+    if not faces_b:
+        return False
+    for fa in _planar_faces(a):
+        na = fa.FaceNormal
+        for fb in faces_b:
+            if na.DotProduct(fb.FaceNormal) > -0.9999:
+                continue                        # not facing each other
+            if abs(fb.Origin.Subtract(fa.Origin).DotProduct(na)) > FACE_TOL:
+                continue                        # not in the same plane
+            try:
+                mesh = fa.Triangulate()
+            except Exception:
+                continue
+            for i in range(mesh.NumTriangles):
+                tri = mesh.get_Triangle(i)
+                p = XYZ((tri.get_Vertex(0).X + tri.get_Vertex(1).X + tri.get_Vertex(2).X) / 3.0,
+                        (tri.get_Vertex(0).Y + tri.get_Vertex(1).Y + tri.get_Vertex(2).Y) / 3.0,
+                        (tri.get_Vertex(0).Z + tri.get_Vertex(1).Z + tri.get_Vertex(2).Z) / 3.0)
+                hit = fb.Project(p)
+                if hit is not None and hit.Distance < FACE_TOL:
+                    return True                 # a point of a's face lies on b's face
+    return False
+
+
+def _intersects(a, b):
+    """The new wall overlaps the element, or touches it face to face."""
+    try:
+        hits = FilteredElementCollector(doc, List[ElementId]([b.Id])) \
+            .WherePasses(ElementIntersectsElementFilter(a)).GetElementCount()
+        if hits > 0:
+            return True
+    except Exception:
+        pass
+    return _touches(a, b)
+
+
+def restore_joins(info, new_walls, stats):
+    """Rejoin the new walls to what the old wall was joined to. A new wall
+    that cannot join (it does not touch the element, or Revit refuses) is
+    skipped and counted."""
+    doc.Regenerate()
+
+    # Join Geometry partners, with the same cut order as before
+    for oid, cutting in info['geo']:
+        other = doc.GetElement(_eid(oid))
+        if not _alive(other):
+            continue                       # e.g. another wall split in this run
+        for nw in new_walls:
+            try:
+                if JoinGeometryUtils.AreElementsJoined(doc, nw, other):
+                    continue
+            except Exception:
+                pass
+            if not _intersects(nw, other):
+                stats['geo_skipped'] += 1
+                continue
+            try:
+                JoinGeometryUtils.JoinGeometry(doc, nw, other)
+                if cutting is not None and \
+                        JoinGeometryUtils.IsCuttingElementInJoin(doc, nw, other) != cutting:
+                    JoinGeometryUtils.SwitchJoinOrder(doc, nw, other)
+                stats['geo_joined'] += 1
+            except Exception:
+                stats['geo_skipped'] += 1
+
+    # wall end joins: allow them again where the old wall had them
+    for end in (0, 1):
+        if not info['ends'][end]:
+            continue
+        for nw in new_walls:
+            try:
+                WallUtils.AllowWallJoinAtEnd(nw, end)
+            except Exception:
+                stats['end_skipped'] += 1
+
+    # walls whose end met the old wall: re-evaluate that end so it finds
+    # the new walls
+    for oid, end in info['others']:
+        other = doc.GetElement(_eid(oid))
+        if not _alive(other):
+            continue
+        try:
+            WallUtils.DisallowWallJoinAtEnd(other, end)
+            WallUtils.AllowWallJoinAtEnd(other, end)
+        except Exception:
+            stats['end_skipped'] += 1
+
+    doc.Regenerate()
+    for end in (0, 1):
+        if not info['ends'][end]:
+            continue
+        for nw in new_walls:
+            try:
+                met = [e for e in nw.Location.get_ElementsAtJoin(end)
+                       if e is not None and e.Id != nw.Id]
+            except Exception:
+                met = []
+            if met:
+                stats['end_joined'] += 1
+            else:
+                stats['end_skipped'] += 1
+
+
+# -- dimensions -------------------------------------------------------------
+
+def build_dimension_index():
+    """element id -> set of ids of the linear dimensions that reference it."""
+    index = {}
+    for d in FilteredElementCollector(doc).OfClass(Dimension):
+        if isinstance(d, SpotDimension) or not is_user_dimension(d):
+            continue
+        try:
+            refs = d.References
+        except Exception:
+            continue
+        if refs is None:
+            continue
+        for r in refs:
+            index.setdefault(get_id_value(r.ElementId), set()).add(get_id_value(d.Id))
+    return index
+
+
+_SKETCH_DIM_CATS = set(
+    int(c) for c in (getattr(BuiltInCategory, n, None)
+                     for n in ('OST_SketchDimensions', 'OST_AutomaticSketchDimensions'))
+    if c is not None)
+
+
+def is_user_dimension(d):
+    """A dimension someone placed in a view. Revit's own internal ones
+    (automatic sketch dimensions and the like) belong to no view and are
+    left alone - they are not restored, and not reported."""
+    try:
+        if d.OwnerViewId is None or d.OwnerViewId == ElementId.InvalidElementId:
+            return False
+    except Exception:
+        return False
+    try:
+        if d.Category is not None and get_id_value(d.Category.Id) in _SKETCH_DIM_CATS:
+            return False
+    except Exception:
+        pass
+    return True
+
+
+TEXT_PROPS = ('Prefix', 'Suffix', 'Above', 'Below', 'ValueOverride')
+
+
+def _read_texts(obj):
+    out = {}
+    for p in TEXT_PROPS:
+        try:
+            out[p] = getattr(obj, p)
+        except Exception:
+            pass
+    return out
+
+
+def _write_texts(obj, texts):
+    for p, v in texts.items():
+        if v:
+            try:
+                setattr(obj, p, v)
+            except Exception:
+                pass
+
+
+def _view_name(view_id):
+    v = doc.GetElement(view_id)
+    try:
+        return v.Name
+    except Exception:
+        return u'view {}'.format(get_id_value(view_id))
+
+
+class DimRecord(object):
+    """A dimension that references a wall being split, read before anything
+    changes. refs: [(Reference, element id, (origin, normal) or None)] - the
+    plane is only read for references to the split wall."""
+
+    def __init__(self, dim, wall):
+        self.dim_id   = dim.Id
+        self.view_id  = dim.OwnerViewId
+        self.type_id  = dim.GetTypeId()
+        self.problem  = None
+        self.refs     = []
+        self.texts    = _read_texts(dim)
+        self.segments = []
+        self.equal    = None
+        wid = get_id_value(wall.Id)
+
+        try:
+            if dim.DimensionShape != DimensionShape.Linear:
+                self.problem = "not a linear dimension"
+                return
+        except Exception:
+            pass
+        crv = dim.Curve
+        if not isinstance(crv, Line):
+            self.problem = "not a straight dimension line"
+            return
+        self.origin    = crv.Origin
+        self.direction = crv.Direction
+
+        for r in dim.References:
+            if get_id_value(r.ElementId) != wid:
+                self.refs.append((r, get_id_value(r.ElementId), None))
+                continue
+            plane = None
+            try:
+                face = wall.GetGeometryObjectFromReference(r)
+                if isinstance(face, PlanarFace):
+                    plane = (face.Origin, face.FaceNormal)
+            except Exception:
+                plane = None
+            if plane is None:
+                self.problem = "it points at the wall's centreline, core or an edge"
+            self.refs.append((r, wid, plane))
+
+        try:
+            if dim.NumberOfSegments > 0:
+                self.segments = [_read_texts(seg) for seg in dim.Segments]
+        except Exception:
+            self.segments = []
+        try:
+            self.equal = dim.AreSegmentsEqual
+        except Exception:
+            self.equal = None
+
+
+def new_wall_faces(new_walls, host_wall):
+    """[(origin, normal, Reference, area, is_host)] for the planar faces of
+    the new walls."""
+    opts = Options()
+    opts.ComputeReferences = True
+    opts.IncludeNonVisibleObjects = False
+    out = []
+    for nw in new_walls:
+        geom = nw.get_Geometry(opts)
+        if geom is None:
+            continue
+        is_host = host_wall is not None and nw.Id == host_wall.Id
+        for obj in geom:
+            if not isinstance(obj, Solid) or obj.Faces.Size == 0:
+                continue
+            for f in obj.Faces:
+                if isinstance(f, PlanarFace) and f.Reference is not None:
+                    out.append((f.Origin, f.FaceNormal, f.Reference, f.Area, is_host))
+    return out
+
+
+def match_face(plane, faces):
+    """The new wall face lying in the old face's plane and facing the same
+    way. Side faces match one wall only; end faces are shared by every new
+    wall - the host wall, then the biggest face, is used then."""
+    origin, normal = plane
+    hits = [f for f in faces
+            if f[1].DotProduct(normal) > 0.9999
+            and abs(f[0].Subtract(origin).DotProduct(normal)) < FACE_TOL]
+    if not hits:
+        return None
+    hits.sort(key=lambda f: (not f[4], -f[3]))
+    return hits[0][2]
+
+
+def restore_dimensions(records, wall, faces, index, stats):
+    """Recreate each recorded dimension on the new walls, then delete the old
+    one. A dimension whose wall reference has no matching new face is left
+    to Revit (it goes when the wall goes) and reported."""
+    wid = get_id_value(wall.Id)
+    for rec in records:
+        view_name = _view_name(rec.view_id)
+        if rec.problem:
+            stats['dims_failed'].append(u'{}: {}'.format(view_name, rec.problem))
+            continue
+        old = doc.GetElement(rec.dim_id)
+        if not _alive(old):
+            continue
+        refs = ReferenceArray()
+        missing = False
+        for r, eid, plane in rec.refs:
+            if eid != wid:
+                refs.Append(r)
+                continue
+            hit = match_face(plane, faces) if plane is not None else None
+            if hit is None:
+                missing = True
+                break
+            refs.Append(hit)
+        if missing:
+            stats['dims_failed'].append(
+                u'{}: no new wall face where the old one was (a removed layer?)'.format(view_name))
+            continue
+        try:
+            view = doc.GetElement(rec.view_id)
+            line = Line.CreateBound(rec.origin.Subtract(rec.direction),
+                                    rec.origin.Add(rec.direction))
+            dim_type = doc.GetElement(rec.type_id)
+            if dim_type is not None:
+                new_dim = doc.Create.NewDimension(view, line, refs, dim_type)
+            else:
+                new_dim = doc.Create.NewDimension(view, line, refs)
+            if new_dim is None:
+                raise Exception("Revit returned nothing")
+        except Exception as ex:
+            stats['dims_failed'].append(u'{}: Revit refused it ({})'.format(view_name, ex))
+            continue
+
+        _write_texts(new_dim, rec.texts)
+        try:
+            if rec.segments and new_dim.NumberOfSegments == len(rec.segments):
+                for seg, texts in zip(list(new_dim.Segments), rec.segments):
+                    _write_texts(seg, texts)
+        except Exception:
+            pass
+        if rec.equal:
+            try:
+                new_dim.AreSegmentsEqual = True
+            except Exception:
+                pass
+
+        old_id = get_id_value(rec.dim_id)
+        try:
+            doc.Delete(rec.dim_id)
+        except Exception:
+            pass
+        for ids in index.values():
+            ids.discard(old_id)
+        for r in new_dim.References:
+            index.setdefault(get_id_value(r.ElementId), set()).add(get_id_value(new_dim.Id))
+        stats['dims_restored'] += 1
+
+
+def capture_dimensions(wall, index):
+    records = []
+    for did in sorted(index.get(get_id_value(wall.Id), ())):
+        d = doc.GetElement(_eid(did))
+        if isinstance(d, Dimension) and not isinstance(d, SpotDimension) \
+                and is_user_dimension(d):
+            try:
+                records.append(DimRecord(d, wall))
+            except Exception as ex:
+                pass
+    return records
+
+
+# Existing basic wall types, for the phase-3 dropdown: (name, id, thickness)
+EXISTING_TYPES = []
+for _wt in FilteredElementCollector(doc).OfClass(WallType):
+    try:
+        if _wt.Kind != WallKind.Basic:
+            continue
+        _cs = _wt.GetCompoundStructure()
+        if _cs is None:
+            continue
+        EXISTING_TYPES.append((Element.Name.GetValue(_wt), get_id_value(_wt.Id), _cs.GetWidth()))
+    except Exception:
+        pass
+EXISTING_TYPES.sort(key=lambda t: t[0].lower())
+
+
 # ╔╦╗╔═╗╦╔╗╔
 # ║║║╠═╣║║║║
 # ╩ ╩╩ ╩╩╝╚╝
@@ -2136,12 +2717,13 @@ if not win.confirmed[0]:
     import sys
     sys.exit(0)
 
-groups, host_key, name_map, apply_to_all = win.get_result()
+groups, host_key, name_map, apply_to_all, type_choice = win.get_result()
+removed_layers = [ld for ld in real_layers if ld.removed]
 
 if not groups:
     bd.alert("Nothing to do.", u"Wall Peeler", exit=True)
 
-if len(groups) == 1 and groups[0]['type'] == 'kept':
+if len(groups) == 1 and groups[0]['type'] == 'kept' and not removed_layers:
     bd.alert("No layers were selected for splitting. Nothing to do.", u"Wall Peeler", exit=True)
 
 # ── Collect target walls ──────────────────────────────────────────────────
@@ -2230,12 +2812,20 @@ inserts_kept     = 0
 inserts_rebuilt  = 0
 inserts_failed   = []
 unjoin_failed    = []
+join_stats       = {'geo_joined': 0, 'geo_skipped': 0, 'end_joined': 0, 'end_skipped': 0}
+dim_stats        = {'dims_restored': 0, 'dims_failed': []}
+dim_index        = build_dimension_index()
 
 try:
     for w in target_walls:
         geom = wall_geom_cache.get(get_id_value(w.Id))
         if not geom:
             continue                          # unreadable or curved — already reported
+
+        # What the wall is joined to and which dimensions point at it - read
+        # before anything changes, restored on the new walls at the end.
+        joins_before = capture_joins(w)
+        dims_before  = capture_dimensions(w, dim_index)
 
         # Unjoin the wall from everything and disallow joins at both ends
         # BEFORE copying, so the peeled copies start out unjoined too.
@@ -2263,7 +2853,10 @@ try:
             type_name = clean_type_name(
                 name_map.get(key, '') or default_name_for_key(key, group_lds))
 
-            new_type = make_wall_type_for_group(base_type, group_lds, type_name)
+            chosen_id = type_choice.get(key)
+            new_type  = doc.GetElement(bd.to_eid(chosen_id)) if chosen_id is not None else None
+            if new_type is None:
+                new_type = make_wall_type_for_group(base_type, group_lds, type_name)
             new_crv  = compute_group_curve_absolute(
                 geom['curve'],           i_dir,
                 geom['ext_face_origin'], geom['ext_face_normal'],
@@ -2304,6 +2897,13 @@ try:
             if align_wall_orientation(nw, geom['ext_face_normal']):
                 flipped_fixes += 1
 
+        # Dimensions move onto the new walls while the old wall still exists
+        # (its faces are needed to know where each reference was).
+        doc.Regenerate()
+        if dims_before:
+            restore_dimensions(dims_before, w, new_wall_faces(new_walls, host_wall),
+                               dim_index, dim_stats)
+
         # The original wall - and with it its own copy of every door - has to
         # go BEFORE the inserts are repaired. Otherwise a repaired door sits on
         # top of the original one for the rest of the transaction and Revit
@@ -2318,6 +2918,7 @@ try:
             inserts_failed.extend(failed)
 
         join_walls(new_walls)
+        restore_joins(joins_before, new_walls, join_stats)
         created_total += len(new_walls)
 
     commit_status = t.Commit()
@@ -2339,15 +2940,37 @@ msg = "Created {} wall(s) from {} original wall(s).".format(
 total_inserts = inserts_kept + inserts_rebuilt + len(inserts_failed)
 if total_inserts:
     msg += "\n\n{} hosted element(s) handled:".format(total_inserts)
-    msg += "\n  \u2022 {} moved with the host wall".format(inserts_kept)
+    msg += u"\n  \u2022 {} moved with the host wall".format(inserts_kept)
     if inserts_rebuilt:
-        msg += "\n  \u2022 {} rebuilt on the host wall".format(inserts_rebuilt)
+        msg += u"\n  \u2022 {} rebuilt on the host wall".format(inserts_rebuilt)
     if inserts_failed:
-        msg += "\n  \u2022 {} could NOT be restored:".format(len(inserts_failed))
+        msg += u"\n  \u2022 {} could NOT be restored:".format(len(inserts_failed))
         for nm in inserts_failed[:10]:
             msg += "\n      - {}".format(nm)
         if len(inserts_failed) > 10:
             msg += "\n      ..."
+
+if removed_layers:
+    msg += "\n\nRemoved layers (not built, space left empty): {}".format(
+        ", ".join(ld.label for ld in removed_layers))
+
+joined_any = join_stats['geo_joined'] + join_stats['end_joined']
+skipped_any = join_stats['geo_skipped'] + join_stats['end_skipped']
+if joined_any or skipped_any:
+    msg += "\n\nJoins restored on the new walls:"
+    msg += u"\n  \u2022 {} geometry join(s), {} wall end join(s)".format(
+        join_stats['geo_joined'], join_stats['end_joined'])
+    if skipped_any:
+        msg += u"\n  \u2022 {} skipped - that new wall neither overlaps nor touches the element".format(skipped_any)
+
+if dim_stats['dims_restored'] or dim_stats['dims_failed']:
+    msg += "\n\nDimensions: {} restored on the new walls".format(dim_stats['dims_restored'])
+    if dim_stats['dims_failed']:
+        msg += ", {} not restored:".format(len(dim_stats['dims_failed']))
+        for nm in dim_stats['dims_failed'][:10]:
+            msg += u"\n  - {}".format(nm)
+        if len(dim_stats['dims_failed']) > 10:
+            msg += "\n  ..."
 
 if unjoin_failed:
     msg += "\n\nCould not unjoin (check these by hand):"
