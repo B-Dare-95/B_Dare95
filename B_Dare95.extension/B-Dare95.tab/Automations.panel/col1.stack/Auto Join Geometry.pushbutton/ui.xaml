@@ -1,0 +1,222 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Auto Join Geometry" Width="940" Height="680" MinWidth="780" MinHeight="520"
+        WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource MutedBrush}"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="16,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Accent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource BgBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="Small" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="ColHead" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource SubtextBrush}"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- matrix cell: grey square, yellow when checked (Clash Detective .mx-cell) -->
+    <Style x:Key="Cell" TargetType="ToggleButton">
+      <Setter Property="Width" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Margin" Value="1"/>
+      <Setter Property="Background" Value="#1C1C1C"/>
+      <Setter Property="BorderBrush" Value="#333333"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="3"/>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceBrush}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentBrush}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsChecked" Value="True"/>
+                  <Condition Property="IsMouseOver" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentHoverBrush}"/>
+              </MultiTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- diagonal: a category against itself -->
+    <Style x:Key="CellDia" TargetType="ToggleButton" BasedOn="{StaticResource Cell}">
+      <Setter Property="BorderBrush" Value="#555555"/>
+    </Style>
+    <!-- row / column name: click = every pair of that category -->
+    <Style x:Key="AxisName" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource SubtextBrush}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid Margin="16,14,16,14">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <StackPanel Grid.Row="0" Margin="0,0,0,12">
+        <TextBlock Text="Auto Join Geometry" Style="{StaticResource Title}"/>
+        <TextBlock x:Name="tbSub" Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,0"/>
+      </StackPanel>
+
+      <DockPanel Grid.Row="1" Margin="0,0,0,10">
+        <TextBlock DockPanel.Dock="Left" Text="Mode" Foreground="{StaticResource SubtextBrush}" FontSize="12"
+                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Border DockPanel.Dock="Left" Background="{StaticResource CardBrush}" CornerRadius="6" Padding="2" Margin="0,0,20,0">
+          <StackPanel Orientation="Horizontal">
+            <ToggleButton x:Name="tglJoin" Style="{StaticResource Seg}" Content="Join" Width="80"/>
+            <ToggleButton x:Name="tglUnjoin" Style="{StaticResource Seg}" Content="Unjoin" Width="80"/>
+          </StackPanel>
+        </Border>
+        <TextBlock DockPanel.Dock="Left" Text="Look in" Foreground="{StaticResource SubtextBrush}" FontSize="12"
+                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Border DockPanel.Dock="Left" Background="{StaticResource CardBrush}" CornerRadius="6" Padding="2">
+          <StackPanel Orientation="Horizontal">
+            <ToggleButton x:Name="tglModel" Style="{StaticResource Seg}" Content="Whole model" Width="110"/>
+            <ToggleButton x:Name="tglView" Style="{StaticResource Seg}" Content="Active view" Width="100"/>
+            <ToggleButton x:Name="tglSel" Style="{StaticResource Seg}" Content="Selection" Width="90"/>
+          </StackPanel>
+        </Border>
+        <TextBlock x:Name="tbScope" Foreground="{StaticResource SubtextBrush}" FontSize="11" VerticalAlignment="Center"
+                   Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+
+      <Grid Grid.Row="2">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="300"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- MATRIX -->
+        <Border Grid.Column="0" Background="{StaticResource CardBrush}" CornerRadius="6" Margin="0,0,10,0">
+          <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="12,10,10,4">
+              <Button x:Name="btnNone" DockPanel.Dock="Right" Style="{StaticResource Small}" Content="Uncheck all" Margin="6,0,0,0"/>
+              <Button x:Name="btnAll" DockPanel.Dock="Right" Style="{StaticResource Small}" Content="Check all"/>
+              <TextBlock Text="CATEGORY PAIRS" Style="{StaticResource ColHead}"/>
+            </DockPanel>
+            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" FontSize="11" Margin="12,4,12,10"
+                       Text="Click a cell to check a pair. Click a category name to check or uncheck all its pairs."/>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Margin="4,0,4,0">
+              <Grid x:Name="gridMx" Margin="0,0,12,8" HorizontalAlignment="Left"/>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+
+        <!-- RIGHT: checked pairs + options -->
+        <Grid Grid.Column="1">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Border Grid.Row="0" Background="{StaticResource CardBrush}" CornerRadius="6" Margin="0,0,0,10">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="12,10,12,6">
+                <TextBlock x:Name="tbPairsN" DockPanel.Dock="Right" Foreground="{StaticResource SubtextBrush}" FontSize="11" VerticalAlignment="Center"/>
+                <TextBlock Text="CHECKED PAIRS" Style="{StaticResource ColHead}"/>
+              </DockPanel>
+              <Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="4,0,4,6">
+                  <StackPanel x:Name="spPairs"/>
+                </ScrollViewer>
+                <TextBlock x:Name="tbNoPairs" Text="Check cells in the matrix to add pairs." Foreground="{StaticResource SubtextBrush}"
+                           FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="16"/>
+              </Grid>
+            </DockPanel>
+          </Border>
+          <Border Grid.Row="1" x:Name="bdOptions" Background="{StaticResource CardBrush}" CornerRadius="6" Padding="12,10,12,10">
+            <StackPanel>
+              <TextBlock Text="OPTIONS" Style="{StaticResource ColHead}" Margin="0,0,0,6"/>
+              <CheckBox x:Name="chkOrder" Margin="0,3">
+                <TextBlock Text="Stronger category cuts the other" TextWrapping="Wrap"/>
+              </CheckBox>
+              <CheckBox x:Name="chkSkip" Margin="0,3">
+                <TextBlock Text="Skip pairs that are already joined" TextWrapping="Wrap"/>
+              </CheckBox>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Grid>
+
+      <Border Grid.Row="3" x:Name="bdMsg" Visibility="Collapsed" CornerRadius="6" Padding="10,8" Margin="0,10,0,0">
+        <TextBlock x:Name="tbMsg" FontSize="12" TextWrapping="Wrap"/>
+      </Border>
+
+      <DockPanel Grid.Row="4" Margin="0,12,0,0">
+        <Button x:Name="btnReview" DockPanel.Dock="Right" Style="{StaticResource Accent}" Content="Review..." Margin="8,0,0,0"/>
+        <Button x:Name="btnClose" DockPanel.Dock="Right" Content="Close"/>
+        <TextBlock x:Name="tbSummary" Foreground="{StaticResource SubtextBrush}" FontSize="12" VerticalAlignment="Center"/>
+      </DockPanel>
+    </Grid>
+
+    <!-- review / result overlay -->
+    <Border x:Name="bdOverlay" Visibility="Collapsed" Background="#CC000000">
+      <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource MutedBrush}" BorderThickness="1"
+              CornerRadius="8" Margin="60,40" MaxWidth="660" Padding="18,16">
+        <DockPanel>
+          <TextBlock x:Name="tbOvTitle" DockPanel.Dock="Top" Style="{StaticResource Title}"/>
+          <TextBlock x:Name="tbOvSub" DockPanel.Dock="Top" Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,10"/>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button x:Name="btnOvGo" DockPanel.Dock="Right" Style="{StaticResource Accent}" Content="Join geometry" Margin="8,0,0,0"/>
+            <Button x:Name="btnOvTry" DockPanel.Dock="Right" Content="Preview" Margin="8,0,0,0"
+                    ToolTip="Run the join, report what it would do, then undo it. Nothing is kept."/>
+            <Button x:Name="btnOvClose" DockPanel.Dock="Right" Style="{StaticResource Accent}" Content="Close" Margin="8,0,0,0"/>
+            <Button x:Name="btnOvBack" DockPanel.Dock="Right" Content="Back"/>
+            <TextBlock x:Name="tbOvFoot" Foreground="{StaticResource SubtextBrush}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          </DockPanel>
+          <Border BorderBrush="{StaticResource SurfaceBrush}" BorderThickness="0,1,0,1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel x:Name="spOverlay" Margin="0,4,8,8"/>
+            </ScrollViewer>
+          </Border>
+        </DockPanel>
+      </Border>
+    </Border>
+  </Grid>
+</Window>
