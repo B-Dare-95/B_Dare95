@@ -75,8 +75,7 @@ def elem_name(e):
     return bd.element_name(e, u"?")
 
 
-def brush(hex_code):
-    return SolidColorBrush(ColorConverter.ConvertFromString(hex_code))
+brush = bd.brush   # lib/bd_core.py
 
 
 def family_category_name(doc):

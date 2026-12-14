@@ -87,7 +87,6 @@ COLOR_TEXT = "#F4F4F4"
 COLOR_SUBTEXT = "#A8A8A8"
 COLOR_ACCENT = "#F1C21B"
 
-_BRUSHES = BrushConverter()
 
 
 # ---------------------------------------------------------------------------
@@ -118,8 +117,7 @@ def handled_lines(handled):
     return lines
 
 
-def _brush(hex_string):
-    return _BRUSHES.ConvertFromString(hex_string)
+_brush = bd.brush   # lib/bd_core.py
 
 
 # ---------------------------------------------------------------------------

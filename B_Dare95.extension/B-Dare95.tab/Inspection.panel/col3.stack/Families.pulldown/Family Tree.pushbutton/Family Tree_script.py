@@ -35,6 +35,7 @@ from System.Windows.Media import SolidColorBrush, Color
 from System.Windows import FontWeights
 from System.Windows.Threading import Dispatcher, DispatcherFrame
 import os, sys, tempfile, re
+import bd_core as bd
 
 doc   = __revit__.ActiveUIDocument.Document
 uidoc = __revit__.ActiveUIDocument
@@ -50,7 +51,7 @@ TEXT    = Color.FromRgb(0xCD, 0xD6, 0xF4)
 SUBTEXT = Color.FromRgb(0xA6, 0xAD, 0xC8)
 ACCENT  = Color.FromRgb(0xF0, 0xA5, 0x00)
 
-def brush(c): return SolidColorBrush(c)
+brush = bd.brush   # lib/bd_core.py
 
 # =============================================================================
 #  EXCLUDED ANNOTATION CATEGORIES

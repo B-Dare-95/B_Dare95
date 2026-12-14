@@ -93,31 +93,9 @@ def host_curtain_wall(elem):
     return None
 
 
-class CurtainWallFilter(ISelectionFilter):
-    """Host model: curtain walls, or their panels / mullions."""
-    def AllowElement(self, elem):
-        return host_curtain_wall(elem) is not None
-
-    def AllowReference(self, ref, point):
-        return False
-
-
-class LinkedCurtainWallFilter(ISelectionFilter):
-    """Linked models: curtain walls inside loaded Revit links only."""
-    def AllowElement(self, elem):
-        return isinstance(elem, RevitLinkInstance)
-
-    def AllowReference(self, ref, point):
-        try:
-            link = doc.GetElement(ref.ElementId)
-            if not isinstance(link, RevitLinkInstance):
-                return False
-            link_doc = link.GetLinkDocument()
-            if link_doc is None:
-                return False
-            return host_curtain_wall(link_doc.GetElement(ref.LinkedElementId)) is not None
-        except Exception:
-            return False
+def picks_curtain_wall(el):
+    """A curtain wall, or a panel / mullion of one (for the pick filters)."""
+    return host_curtain_wall(el) is not None
 
 
 class Source(object):
@@ -766,7 +744,7 @@ def main():
             for wall, link in pre_link:
                 process(wall, Source(link))
         else:
-            sel_filter = LinkedCurtainWallFilter()
+            sel_filter = bd.LinkedFilter(doc, picks_curtain_wall)
             while True:
                 try:
                     ref = uidoc.Selection.PickObject(
@@ -784,7 +762,7 @@ def main():
             for wall in pre_host:
                 process(wall, Source())
         else:
-            sel_filter = CurtainWallFilter()
+            sel_filter = bd.PredicateFilter(picks_curtain_wall)
             while True:
                 try:
                     ref = uidoc.Selection.PickObject(

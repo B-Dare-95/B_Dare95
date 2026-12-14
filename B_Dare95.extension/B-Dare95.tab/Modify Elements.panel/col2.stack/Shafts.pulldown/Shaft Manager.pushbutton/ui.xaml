@@ -123,6 +123,10 @@
                            FontSize="15" FontWeight="SemiBold"
                            Foreground="{StaticResource TextBrush}"
                            VerticalAlignment="Center"/>
+                <ToggleButton x:Name="Find3DToggle" DockPanel.Dock="Right"
+                              Style="{StaticResource Tgl}" Height="30" Padding="12,0" Margin="12,0,0,0"
+                              Content="Find in 3D"
+                              ToolTip="On: clicking an ID zooms to the shaft in a 3D view.&#10;Off: it zooms in a plan view."/>
                 <Border DockPanel.Dock="Right"
                         Background="{StaticResource SurfaceBrush}" CornerRadius="6"
                         BorderBrush="{StaticResource MutedBrush}" BorderThickness="1"

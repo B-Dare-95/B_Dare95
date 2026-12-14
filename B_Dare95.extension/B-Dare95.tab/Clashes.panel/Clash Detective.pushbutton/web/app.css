@@ -1,0 +1,397 @@
+/* Clash Detective look = B-Dare95 IBM Carbon theme (lib/bd_theme.xaml) as CSS. Tokens first, components second.
+   Only place for raw hex. Rules: yellow accent = primary button and checked / on states. Set A = red, set B = green.
+   Windows fonts only (Segoe UI, Consolas): nothing to ship. */
+
+/* ████████████████████ TOKENS ████████████████████ */
+:root {
+    --canvas: #161616; --s1: #262626; --body: #262626; --s2: #333333; --s3: #393939;
+    --ink: #F4F4F4; --dim2: #C6C6C6; --dim: #A8A8A8; --faint: #8D8D8D;
+    --hl1: rgba(255,255,255,.06); --hl2: rgba(255,255,255,.10); --hl3: rgba(255,255,255,.18);
+    --acc: #F1C21B; --acc2: #FDDC69; --acc-ink: #161616; --acc-tint: rgba(241,194,27,.08); --acc-tint2: rgba(241,194,27,.16);
+    --red: #FA4D56; --red-tint: rgba(250,77,86,.08); --red-line: rgba(250,77,86,.35);
+    --green: #42BE65; --green-tint: rgba(66,190,101,.08); --green-line: rgba(66,190,101,.35);
+    --on-ink: #F1C21B; --on-line: #F1C21B; --on-fill: rgba(241,194,27,.12);
+    --hover: #474747;
+    --card-line: rgba(255,255,255,.09);
+    --r-card: 8px; --r-btn: 6px; --r-s: 4px;
+    --fd: 'Segoe UI', sans-serif;
+    --fm: 'Segoe UI', sans-serif;
+    --fn: Consolas, monospace;
+}
+
+/* ████████████████████ BASE ████████████████████ */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; background: var(--body); color: var(--ink); font: 400 13px/1.35 var(--fd); overflow: clip; user-select: none; }   /* clip: scrollIntoView must never move the page */
+[hidden] { display: none !important; }
+h2 { margin: 2px 0 4px; font-size: 22px; font-weight: 800; }
+p  { margin: 0 0 12px; }
+.dim   { color: var(--dim); }
+.mono  { font: 500 11px var(--fn); }
+.label { font: 500 10px var(--fm); color: var(--faint); letter-spacing: .04em; }
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: var(--hl3); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
+
+/* ████████████████████ COMPONENTS ████████████████████ */
+
+/* ░░░░░░░░░░ BUTTON: ghost by default. Variants: acc, sec, quiet, small, toggle ░░░░░░░░░░ */
+.btn { padding: 9px 16px; border: 1px solid transparent; border-radius: var(--r-btn); background: var(--s3); color: var(--ink);
+       font: 600 11px var(--fm); letter-spacing: .03em; cursor: pointer; white-space: nowrap; }
+.btn:hover  { background: var(--hover); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .6; pointer-events: none; }
+.btn:focus-visible, .pick:focus-visible, .act:focus-visible, .bin-head:focus-visible { outline: 1px dashed var(--on-line); outline-offset: 3px; }
+.btn.small { padding: 5px 10px; font-size: 10px; border-radius: var(--r-s); }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--dim); }
+.btn.quiet:hover { background: var(--s3); border-color: var(--hl2); color: var(--ink); }
+/* primary: flat accent yellow, lighter on hover. Secondary: light gray */
+.btn.acc { background: var(--acc); color: var(--acc-ink); }
+.btn.acc:hover { background: var(--acc2); }
+.btn.sec { background: var(--dim2); color: var(--acc-ink); }
+.btn.sec:hover { background: #E0E0E0; }
+/* toggle: off = faint, on = lighter gray */
+.btn.toggle { background: transparent; color: var(--faint); border-color: var(--hl2); }
+.btn.toggle:hover { background: var(--s3); color: var(--dim); border-color: var(--hl2); }
+.btn.toggle.on { color: var(--acc-ink); border-color: var(--acc); background: var(--acc); }
+/* icon: square button, line icon in the text colour */
+.btn.ico { width: 32px; height: 32px; padding: 0; flex: none; display: grid; place-items: center; font-size: 10px; }
+:is(.ico, .ico-check) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* icon checkbox: looks like an icon toggle, off = faint, on = lighter gray */
+.ico-check { flex: none; cursor: pointer; }
+.ico-check input { position: absolute; opacity: 0; }
+.ico-check i { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--hl2); border-radius: var(--r-btn); color: var(--faint); }
+.ico-check:hover i { background: var(--s3); color: var(--dim); }
+.ico-check input:checked + i { color: var(--acc-ink); border-color: var(--acc); background: var(--acc); }
+#btn-zoom.out .plus { display: none; }                                  /* ZOOM: - = next click goes out */
+.ico-check input:focus-visible + i { outline: 1px dashed var(--on-line); outline-offset: 3px; }
+
+/* ░░░░░░░░░░ WELL: sunken list panel ░░░░░░░░░░ */
+.well { background: var(--canvas); border: 1px solid var(--hl2); border-radius: var(--r-btn); padding: 4px; overflow-y: auto; }
+
+/* ░░░░░░░░░░ CARD, BADGE, CHIP, KBD ░░░░░░░░░░ */
+.card  { background: var(--s1); border: 1px solid var(--card-line); border-radius: var(--r-card); padding: 16px; }
+
+/* ░░░░░░░░░░ CHECKBOX ░░░░░░░░░░ */
+.check { position: relative; display: flex; align-items: center; gap: 7px; font: 600 10px var(--fm); color: var(--dim); cursor: pointer; }
+.check input { position: absolute; opacity: 0; }
+.check i { width: 16px; height: 16px; flex: none; border: 1.5px solid #525252; border-radius: 3px; background: var(--s3); }
+.check i.some { border-color: var(--on-line); background: var(--on-fill) linear-gradient(var(--acc), var(--acc)) center/8px 2px no-repeat; }    /* some checked (LINKS) */
+.check input:checked + i, .check i.on { border-color: var(--acc); background: var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.2l2.7 2.6L12 5.4' fill='none' stroke='%23161616' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat; }
+.check input:focus-visible + i { outline: 1px dashed var(--on-line); outline-offset: 3px; }
+
+/* ████████████████████ PANELS: left = test setup, right = clash inspector ████████████████████ */
+/* panel = card floating 8px over the 3D view (the view fills the whole window behind it, body stretches the panel, no height) */
+.panel { flex: none; margin: 8px; display: flex; flex-direction: column; gap: 14px; padding: 14px; overflow: clip; border: 1px solid var(--hl2); border-radius: var(--r-card); background: var(--body); }
+.panel section { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#side    { width: 340px; position: relative; z-index: 1; overflow: visible; }   /* visible: the fold tab sits outside */
+#inspect { width: 400px; position: relative; margin-left: auto; }               /* auto: right edge, the view is out of the row */
+#side.off, #side.off ~ #view #hud-tools { display: none; }     /* no model yet: only the setup card shows */
+/* panel title bar: rounded card 8px in from the panel edges (cancels part of the panel padding). 3 gray dots before the title = terminal window */
+.panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 46px; margin: -6px -6px 6px;
+              padding: 0 8px 0 14px; background: var(--canvas); border: 1px solid var(--hl2); border-radius: var(--r-card); font: 700 11px var(--fm); color: var(--acc); letter-spacing: .06em; }
+/* fold tab on the right edge of the left panel. Closed = panel gone, only the tab stays */
+:is(#btn-side, #btn-fold) { position: absolute; top: 8px; right: -15px; width: 15px; height: 46px; padding: 0;       /* top: level with the panel title bar */ display: grid; place-items: center; align-content: center; gap: 5px;
+            border: 1px solid var(--hl2); border-left: 0; border-radius: 0 var(--r-s) var(--r-s) 0; background: var(--body); color: var(--faint); cursor: pointer; }
+:is(#btn-side, #btn-fold):hover { background: var(--s3); color: var(--ink); }
+:is(#btn-side, #btn-fold) svg { width: 13px; height: 13px; }
+#side.closed { width: 0; padding: 0; border: 0; margin-inline: 0; }
+#side.closed > :not(#btn-side) { display: none; }
+#side.closed #btn-side svg { transform: scaleX(-1); }
+/* same fold tab on the left edge of the CLASHES panel [E]. !important: beats the width the grip drag wrote */
+#inspect  { overflow: visible; z-index: 1; }
+#btn-fold { right: auto; left: -15px; border: 1px solid var(--hl2); border-right: 0; border-radius: var(--r-s) 0 0 var(--r-s); }
+#inspect.closed { width: 0 !important; padding: 0; border: 0; margin-inline: 0; }
+#inspect.closed > :not(#btn-fold) { display: none; }
+#inspect.closed #btn-fold svg { transform: scaleX(-1); }
+/* drag the left border of the inspector to resize it */
+#grip { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; cursor: col-resize; border-radius: var(--r-card) 0 0 var(--r-card); }
+#grip:hover, #grip:active { background: var(--hl2); }
+#sec-test    { flex: 1 1 0; }                                          /* full height: a search with 3 hits must not move RUN */
+/* filter popups under the table head icons: #filters = one checkbox per pair (A × B), #types = search + one checkbox per type */
+:is(#filters, #types) { position: absolute; top: 104px; right: 14px; z-index: 5; width: 340px; max-height: 420px; overflow-y: auto; padding: 8px;
+           box-shadow: 0 12px 32px rgba(0,0,0,.55); }
+:is(#filters, #types) .pop-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px 8px; font: 600 10px var(--fm); color: var(--faint); letter-spacing: .06em; }
+:is(#filters, #types) label { padding: 5px 8px; border-radius: var(--r-s); }
+:is(#filters, #types) label:hover { background: var(--s2); }
+:is(#filters, #types) .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#filters, #types) .n { color: var(--faint); font-weight: 500; }
+#types:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }           /* head + search stay, the list scrolls */
+#types .field { flex: none; margin-bottom: 6px; }
+#types-list { overflow-y: auto; min-height: 0; }
+#types-list .name { text-transform: none; }
+:is(#btn-filter, #btn-types).set { color: var(--on-ink); border-color: var(--on-line); background: var(--on-fill); }     /* a filter is on */
+#sec-results { flex: 1 1 0; }
+
+/* category table: name, count, A, B. The head row sits outside the well: its padding = well border + padding + row padding + scrollbar */
+.cat-row { display: grid; grid-template-columns: 1fr auto 26px 26px; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border-radius: var(--r-s); }
+.cat-head { padding: 0 20px 0 15px; font: 500 10px var(--fm); color: var(--faint); }
+#cat-list { flex: 1 1 0; min-height: 60px; scrollbar-gutter: stable; }                      /* A + B stay under the head buttons, scrollbar or not */
+#cat-list .cat-row:hover { background: var(--s2); }
+.cat-group { padding: 10px 10px 3px; font: 600 10px var(--fm); color: var(--faint); letter-spacing: .06em; }      /* ARCHITECTURE, MEP... */
+.cat-group:first-child { padding-top: 5px; }
+#cat-list .cat-group { display: flex; align-items: center; gap: 7px; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }   /* click = fold */
+#cat-list .cat-group:hover { color: var(--dim); }
+#cat-list .cat-group i { width: 5px; height: 5px; margin: -3px 1px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .15s; }
+#cat-list .cat-group.shut i { margin-top: 0; transform: rotate(-45deg); }
+#cat-find::placeholder { color: var(--faint); }
+.cat-row .n { font: 500 10px var(--fn); color: var(--faint); }
+.cat-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.pick { width: 26px; height: 22px; padding: 0; border: 1.5px solid var(--hl2); border-radius: 6px; background: transparent; color: var(--faint);
+        font: 600 10px var(--fm); cursor: pointer; }
+.pick:hover { background: var(--s3); color: var(--dim); }
+.pick.on    { border-color: var(--green); background: var(--green); color: var(--acc-ink); } /* set B = green, as in the viewer */
+.pick.on[data-set="A"] { border-color: var(--red); background: var(--red); }                  /* set A = red, as in the viewer */
+
+/* PRESETS fold above RUN: quiet text + line. + shows on hover. Rows: name, A × B count, tolerance. Icons: 1st click asks, 2nd does */
+#presets     { flex: none; }
+#preset-head { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 2px; color: var(--faint); font: 600 10px var(--fm); letter-spacing: .06em; cursor: pointer; }
+#preset-head:hover, #presets.open #preset-head { color: var(--dim); }
+#preset-head b { font-weight: 600; }
+#preset-head i { flex: 1; height: 1px; background: var(--hl2); }
+#preset-add  { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--dim); font: 400 15px/1 var(--fm); cursor: pointer; opacity: 0; }
+#presets:hover #preset-add, #presets.open #preset-add { opacity: 1; }
+#preset-add:hover { background: var(--s3); color: var(--ink); }
+#preset-list { max-height: 170px; overflow-y: auto; padding: 2px 0 4px; }
+.preset { display: flex; align-items: center; gap: 4px; padding: 1px 4px 1px 8px; color: var(--faint); font: 500 11px var(--fm); cursor: pointer; }   /* plain text row: gray, white on hover */
+.preset:hover, .preset .act:hover { color: var(--dim); }                /* hover = one step lighter gray, not white (icons too) */
+.preset .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset .act  { opacity: 0; }
+.preset:hover .act, .preset .act.ask { opacity: 1; }
+.preset .act.ask { width: auto; padding: 0 6px; color: var(--acc); border-color: var(--hl3); font: 600 9px var(--fm); }
+.preset .act.ask svg { display: none; }
+.preset .act.ask::after { content: attr(data-ask); }
+#btn-clear.ask { width: auto; padding: 0 10px; color: var(--acc); border-color: var(--hl3); font: 600 10px var(--fm); letter-spacing: .06em; }   /* CLEAR: in-app ask, no browser confirm() */
+#btn-clear.ask svg { display: none; }
+#btn-clear.ask::after { content: 'CLEAR ALL?'; }
+.preset-hint { padding: 2px 8px 6px; color: var(--faint); font: 500 10px var(--fm); }
+.run { display: grid; grid-template-columns: auto 92px 1fr; align-items: center; gap: 8px; }
+.field { display: flex; align-items: center; height: 34px; padding: 0 10px; background: var(--canvas); border: 1px solid var(--hl2); border-radius: var(--r-btn); }
+.field:focus-within { border-color: var(--on-line); }
+.field input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 500 12px var(--fm); caret-color: var(--dim); }
+.field input::-webkit-inner-spin-button { display: none; }
+/* search clear x: Chromium default = blue gradient. Own: light gray x (mask), red on hover */
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-left: 6px; cursor: pointer; background: var(--dim);
+    -webkit-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'><path d='M18 6 6 18M6 6l12 12'/></svg>") center / contain no-repeat; }
+input[type="search"]::-webkit-search-cancel-button:hover { background: var(--red); }
+.field span { font: 500 10px var(--fm); color: var(--faint); }
+
+/* clash rows: line 1 = number + set A × set B, lines 2 + 3 = the two elements (red = A, green = B), right = overlap */
+.table      { flex: 1 1 0; min-height: 90px; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+#clash-list { flex: 1 1 0; padding: 4px; overflow-y: auto; scrollbar-gutter: stable; }
+/* head row of the table. Its padding = list padding + row padding (+ scrollbar on the right), so the columns line up */
+.clash-head { display: flex; justify-content: space-between; align-items: center; padding: 3px 18px 3px 14px; border-bottom: 1px solid var(--hl2); background: var(--s1);
+              font: 600 10px var(--fm); color: var(--dim); }
+.clash { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-s); cursor: pointer; }
+.clash + .clash { border-top: 1px solid var(--hl1); }
+.clash:hover { background: var(--s2); }
+.clash.on    { background: var(--s3); }
+.clash .txt  { min-width: 0; }
+.clash .pair { font: 600 10px var(--fm); color: var(--dim); margin-bottom: 2px; }
+.clash .num  { color: var(--faint); font-weight: 500; margin-right: 8px; }
+.clash .tag  { margin-left: 6px; padding: 0 5px; border: 1px solid var(--hl2); border-radius: 4px; color: var(--faint); font-weight: 500; }
+.clash .nm   { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clash .sw   { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 2px; }
+.sw.a { background: var(--red); }
+.sw.b { background: var(--green); }
+.clash.marked    { background: var(--acc-tint); }                     /* MARK: yellow tint + yellow number */
+.clash.marked.on { background: var(--acc-tint2); }
+.clash.marked .num { color: var(--acc); }
+.clash-head .ico { width: 26px; height: 26px; position: relative; }      /* relative: holds the A key card */
+.clash-tools { display: flex; gap: 2px; }                                /* table head right: filter pairs, filter types, archive */
+.clash-head .ico:disabled { opacity: .3; }
+/* SOLVED (green) / IGNORED (darker gray): marked in place until ARCHIVE */
+.clash.solved      { background: var(--green-tint); }
+.clash.solved .num { color: var(--green); }
+.clash.ignored .txt { opacity: .45; }
+.clash.on .pair { color: var(--ink); }
+.clash.on .nm   { color: var(--dim); }
+.clash .nm:hover, .clash .nm.on { color: var(--ink); }                   /* element line: click picks only that element */
+.clash .nm.on   { font-weight: 600; }
+/* MARK / SOLVED / IGNORE icons: faint until the row is hovered. Set = lighter gray, MARK set = yellow */
+.acts { display: flex; gap: 2px; }
+.act  { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 1px solid transparent; border-radius: 6px;
+        background: none; color: var(--faint); cursor: pointer; opacity: .45; }
+.clash:hover .act, .act.set { opacity: 1; }
+.act:hover { background: var(--s3); color: var(--ink); }
+.act svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.act.set { color: var(--dim2); border-color: var(--hl3); background: var(--hl1); }
+.act.set[data-act="mark"] { color: var(--acc); border-color: var(--acc); background: none; }
+.act.set[data-act="solved"] { color: var(--green); border-color: var(--green-line); background: none; }
+/* SOLVED + IGNORED bins (archived) at the bottom of the table. Lighter than the list, so they read as their own part */
+#bins { flex: none; background: var(--s2); }
+.bin  { border-top: 1px solid var(--hl2); }
+.bin-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 0; background: var(--s3); color: var(--dim);
+            font: 600 10px var(--fm); letter-spacing: .06em; cursor: pointer; text-align: left; }
+.bin-head:hover { color: var(--ink); }
+.bin-head b   { display: inline-block; font-weight: 500; color: var(--faint); }    /* inline-block: ARCHIVE scales the count */
+.bin-head svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; transition: transform .12s; }
+.bin.open .bin-head svg { transform: rotate(90deg); }
+.bin-list { max-height: 220px; overflow-y: auto; padding: 4px; }
+.empty { padding: 22px 14px; color: var(--faint); font-size: 12px; text-align: center; }
+.more  { padding: 8px 10px; color: var(--faint); font: 500 10px var(--fm); }
+
+#actions { display: flex; flex-direction: column; gap: 8px; }
+#actions .row { display: flex; align-items: center; gap: 6px; }
+.push { margin-left: auto; }                                            /* footer row: from here on = right side */
+.ico-check i { position: relative; }                                    /* holds the I key card */
+#btn-show { position: relative; padding-right: 40px; }                 /* room for the ENTER card */
+#btn-show .key.wide { width: auto; padding: 0 3px; }                    /* SHOW IN REVIT: ENTER card in the corner, like the icon keys */
+
+/* ████████████████████ VIEWER ████████████████████ */
+/* --pl / --pr = window width the left / right panel covers (syncPanels in app.js): HUD + overlays keep clear of it */
+#view { position: absolute; inset: 0; z-index: 0; background: var(--canvas); }
+#gl   { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: 0; }
+.hud  { position: absolute; }
+#hud-tools { left: calc(var(--pl, 0px) + 14px); bottom: 14px; max-width: calc(100% - var(--pl, 0px) - var(--pr, 0px) - 28px); display: flex; flex-wrap: wrap; gap: 6px; }   /* bottom left. Narrow: 2 rows */
+body:has(#inspect[hidden]) :is(#btn-iso, #btn-box, #btn-marks) { display: none; }   /* no test yet = no clashes: only zoom + x-ray */
+/* viewer tools: ONE look for actions + toggles. Dark base so icons read on the 3D view (the id beats .btn:hover,
+   so hover + on are set here too): off / action = faint, hover = s3 + dim, on = light icon + line */
+#hud-tools .btn       { position: relative; background-color: rgba(22,22,22,.8); color: var(--faint); border-color: var(--hl2); }
+#hud-tools .btn:hover { background-color: var(--s3); color: var(--dim); }
+#hud-tools .btn.on    { color: var(--on-ink); border-color: var(--on-line); }
+/* shortcut hint: same small key card on every icon, bottom right */
+.key { position: absolute; right: 1px; bottom: 1px; width: 11px; height: 11px; display: grid; place-items: center; border: 1px solid var(--hl3); border-radius: 3px;
+       background: var(--s2); color: var(--dim); font: 600 8px/1 var(--fm); pointer-events: none; }
+:is(#btn-side, #btn-fold) .key { position: static; }                    /* fold tab: card under the arrow */
+/* clash card top left = the clash row of the list (clashRow), dark: "# CLASH 001  CEILINGS × COLUMNS" + the 2 elements */
+#hud-clash { left: calc(var(--pl, 0px) + 28px); top: 14px; width: 340px; max-width: calc(100% - var(--pl, 0px) - var(--pr, 0px) - 42px); padding: 4px; background: rgba(38,38,38,.94); cursor: grab; transition: top .2s ease-out; }   /* 28: clear of the fold tab. Drag = move, let go = back on the top row */
+#hud-clash .clash, #hud-clash .clash:hover { cursor: grab; background: none; }
+#hud-clash.drag, #hud-clash.drag * { cursor: grabbing; transition: none; }
+#hud-clash .nm { cursor: pointer; }
+#hud-clash .act { position: relative; }                                  /* holds the 1 2 3 key cards */
+#hud-clash:not([hidden]) { display: flex; align-items: center; }         /* row left, ▲ ▼ stacked right */
+#hud-clash .clash { flex: 1; min-width: 0; }
+.card-nav { display: flex; flex-direction: column; gap: 2px; padding: 0 4px 0 2px; border-left: 1px solid var(--hl2); }
+.card-nav .act { opacity: 1; font-size: 9px; }
+/* hover card on a red circle (its row in the list gets .hov) */
+#hud-hover { pointer-events: none; padding: 4px 8px; border: 1px solid var(--hl3); border-radius: var(--r-s); background: rgba(38,38,38,.94);
+             color: var(--dim2); font: 600 10px var(--fm); white-space: nowrap; }
+#hud-hover b    { margin-right: 8px; color: var(--faint); font-weight: 500; }
+#hud-hover span { margin-left: 6px; padding: 0 5px; border: 1px solid var(--hl2); border-radius: 4px; color: var(--faint); font-weight: 500; }
+.clash.hov { background: var(--s2); }
+
+.overlay { position: absolute; inset: 0; padding: 0 var(--pr, 0px) 0 var(--pl, 0px); display: flex; align-items: center; justify-content: center; background: rgba(22,22,22,.72); }
+#setup > .card { width: min(640px, 92%); height: min(760px, 92%); display: flex; flex-direction: column; }    /* fixed height: short or long list, same card */
+#side.off ~ #view #setup > .card { width: 100%; height: 100%; border: 0; border-radius: 0; }                    /* start: the card is the whole window */
+.setup-scope { display: flex; align-items: center; gap: 6px; margin: 4px 0 12px; }
+.setup-scope .label:nth-of-type(2) { margin-left: 14px; }
+#phase { flex: 0 1 auto; min-width: 0; height: 28px;    /* auto = as wide as the longest phase name, shrinks if the card is narrow */ padding: 0 8px; border: 1px solid var(--hl3); border-radius: var(--r-s); background: var(--canvas);
+         color: var(--ink); font: 500 11px var(--fm); outline: 0; }
+#phase:focus-visible { border-color: var(--on-line); }
+#phase:disabled { color: var(--faint); border-color: var(--hl2); }       /* current view: the view owns the phase */
+#setup-cats  { flex: 1 1 0; min-height: 120px; padding: 0; display: flex; flex-direction: column; overflow: hidden; }   /* the list scrolls, not the card */
+/* setup cards (REVIT MODELS, CATEGORIES): same header bar, raised above the sunken list */
+.well-bar    { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px 0 12px; background: var(--s2); border-bottom: 1px solid var(--hl3); }
+.well-bar .well-h { margin-right: auto; font: 600 11px var(--fm); color: var(--dim2); letter-spacing: .06em; }   /* heading left, buttons right */
+#setup-models { padding-top: 0; }
+:is(#setup-models, #setup-cats) { border-color: var(--hl3); }          /* setup cards: outline one step lighter than other wells, = the bar line */
+#setup-models .well-bar { margin: 0 -4px 4px; }    /* bleeds over the well padding */
+#setup-models { flex: none; margin-bottom: 20px; }                      /* [ ] Main  [ ] Links (6). Links = button, opens #links-pop */
+#setup-models .models-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#setup-models .links-cell { display: flex; align-items: center; gap: 6px; padding-right: 4px; }
+#links-tick { flex: 1; display: flex; gap: 8px; padding: 4px 8px; border: 0; border-radius: var(--r-s); background: none; text-align: left; }
+#links-tick:hover { background: var(--s2); }
+/* pill: checked / total + sliders icon = opens the LINKS popup */
+#btn-links { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--hl3); border-radius: var(--r-s);
+             background: var(--s2); color: var(--dim); font: 500 10px var(--fm); cursor: pointer; }
+#btn-links svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#btn-links:hover { background: var(--s3); color: var(--ink); border-color: var(--on-line); }
+:is(#links-tick, #btn-links):disabled { opacity: .4; cursor: not-allowed; }
+#setup-list  { flex: 1 1 0; min-height: 0; padding: 4px; overflow-y: auto; }
+#setup-list .cols { columns: 2; column-gap: 4px; }    /* every discipline = its own 2 columns under its heading */
+/* discipline title = all / none button: box + brighter text + hover row, so it reads as clickable */
+/* ARCHITECTURE ──────── : a line to the right splits the groups */
+#setup-list .cat-group { display: flex; gap: 10px; width: 100%; margin-top: 16px; padding: 7px 8px; border: 0; border-radius: var(--r-s); background: none;
+                         color: var(--dim2); font: 600 12px var(--fm); letter-spacing: .08em; text-align: left; }
+#setup-list .cat-group::after { content: ''; flex: 1; height: 1px; background: var(--hl3); }
+#setup-list .cat-group:first-child { margin-top: 2px; }
+#setup-list .cat-group + .cols { margin-top: 2px; }
+#setup-list .cat-group:hover { background: var(--s2); color: var(--ink); }
+:is(#setup-list, #setup-models, #links-list) label { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--r-s); break-inside: avoid; }
+:is(#setup-list, #setup-models, #links-list) label:hover { background: var(--s2); }
+:is(#setup-list, #setup-models, #links-list) .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 13px var(--fd); color: var(--dim); }
+:is(#setup-list, #setup-models, #links-list) .n { color: var(--faint); font-weight: 500; }
+#setup-models .name { color: var(--ink); }
+#setup-models .name em { font-style: normal; color: var(--dim); }       /* Main: file name */
+/* unchecked model (Main, or no link at all) = gray text */
+#setup-models label:has(input:not(:checked)) .name, #links-tick:has(i:not(.on):not(.some)) .name,
+#setup-models label:has(input:not(:checked)) .name em { color: var(--faint); }
+/* LIST / MATRIX switch next to the title */
+.setup-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* MATRIX mode: half matrix (row = A, column = B). --cs = cell size, zoom changes it (app.js) */
+#setup-matrix { flex: 1 1 0; min-height: 160px; padding: 0; display: flex; flex-direction: column; overflow: hidden; border-color: var(--hl3); }
+#setup-matrix .well-bar { flex-wrap: wrap; padding: 6px 8px; gap: 6px; }
+.mx-find { height: 30px; width: 170px; gap: 6px; padding: 0 8px; cursor: text; }
+.ab { flex: none; padding: 1px 5px; border-radius: 3px; font: 700 10px var(--fm); color: var(--acc-ink); }
+.ab.a { background: var(--red); }
+.ab.b { background: var(--green); }
+#mx-swap { width: 30px; height: 30px; }
+#mx-swap.nudge { background: var(--acc); color: var(--acc-ink); }
+#setup-matrix .btn.ico.small { width: 30px; height: 30px; padding: 0; }
+.mx-zoom { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+#mx-zoom-n { width: 38px; text-align: center; font: 500 10px var(--fn); color: var(--dim); }
+#mx-hint { flex: none; padding: 8px 12px 0; color: var(--acc); font: 500 12px var(--fd); }
+#mx-pane { flex: 1 1 0; min-height: 0; overflow: auto; padding: 0 8px 8px 0; }
+#mx { --cs: 19px; border-collapse: separate; border-spacing: 2px; }
+#mx th { position: sticky; top: 0; z-index: 2; background: var(--canvas); vertical-align: bottom; padding: 8px 0 4px; font-weight: 400; cursor: pointer; }
+#mx th div { writing-mode: vertical-rl; transform: rotate(180deg); margin: 0 auto; white-space: nowrap; font: 400 calc(var(--cs) * .6) var(--fd); color: var(--dim); }
+#mx th.corner { left: 0; z-index: 3; cursor: default; text-align: right; padding-right: 8px; }
+#mx th.corner span { font: 500 10px var(--fm); color: var(--faint); letter-spacing: .04em; }
+#mx .rn { position: sticky; left: 0; z-index: 1; background: var(--canvas); padding: 0 8px 0 12px; text-align: right; white-space: nowrap;
+          font: 400 calc(var(--cs) * .6) var(--fd); color: var(--dim); cursor: pointer; }
+#mx .rn:hover, #mx .rn.hl, #mx th:hover div, #mx th.hl div { color: var(--ink); }
+#mx .rn.hit, #mx th.hit div { color: var(--acc); }
+#mx .gr { position: sticky; left: 0; z-index: 1; background: var(--canvas); padding: 8px 8px 2px 12px; text-align: right; white-space: nowrap;
+          font: 700 10px var(--fm); color: var(--acc); letter-spacing: .06em; cursor: pointer; }
+#mx .gr:hover { color: var(--acc2); }
+.mx-cell { display: block; width: var(--cs); height: var(--cs); padding: 0; border: 1px solid #333; border-radius: 3px; background: #1C1C1C; cursor: pointer; }
+.mx-cell:hover, .mx-cell.hl { background: var(--s3); }
+.mx-cell.dia { border-color: #555; }
+.mx-cell.on { background: var(--acc); border-color: var(--acc); }
+.mx-cell.flash { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* MATRIX mode: the checked pairs, 2 columns */
+#setup-tests { flex: none; max-height: 190px; margin-top: 10px; padding: 0; display: flex; flex-direction: column; overflow: hidden; border-color: var(--hl3); }
+#tests-cats { margin-right: 4px; }
+#tests-clear.ask { color: var(--acc); }
+#tests-clear.ask span { display: none; }
+#tests-clear.ask::after { content: 'SURE?'; }
+#tests-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 4px; align-content: start; }
+.test { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 8px; border-radius: var(--r-s); font: 400 12px var(--fd); color: var(--dim); cursor: pointer; }
+.test:hover { background: var(--s2); color: var(--ink); }
+.test .pair { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+.test .x { flex: none; color: var(--faint); width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-s); background: none; display: grid; place-items: center; cursor: pointer; }
+.test .x:hover { color: var(--red); background: var(--hl1); }
+.test .x svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.test.off { opacity: .45; }
+.tag { flex: none; padding: 1px 6px; border-radius: 3px; font: 600 9px var(--fm); letter-spacing: .04em; }
+.tag.new { background: var(--green-tint); color: var(--green); }
+.tag.upd { background: var(--acc-tint2); color: var(--acc); }
+.tag.off { background: var(--hl1); color: var(--faint); }
+#tests-list .empty { grid-column: 1 / -1; padding: 6px 8px; color: var(--faint); font: 400 12px var(--fd); }
+#links-pop { display: block; background: rgba(22,22,22,.45); }             /* dropdown: the rest dims a bit (other overlays .72). Click outside = close */
+#links-pop .card { position: absolute; padding: 0; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,.55); }  /* left/top/width: openLinks */
+#links-list { flex: 1 1 auto; min-height: 0; padding: 4px; overflow-y: auto; }
+#links-pop .setup-foot { justify-content: flex-end; margin: 0; padding: 10px 12px; border-top: 1px solid var(--hl2); }
+/* segmented toggle: one sunken card, the active option = raised inner card */
+.seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--s1); border: 1px solid var(--hl2); border-radius: var(--r-btn); }
+.seg button { padding: 5px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--faint); font: 600 10px var(--fm); cursor: pointer; }
+.seg button:hover { color: var(--dim); }
+.seg button.on { background: var(--acc); color: var(--acc-ink); cursor: default; }
+.seg button:disabled { opacity: .4; cursor: not-allowed; }
+.seg button:focus-visible { outline: 1px dashed var(--on-line); outline-offset: 1px; }
+.setup-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+#btn-rescan  { margin-right: auto; }
+
+.card.small { width: 340px; text-align: center; }
+#busy-text  { margin-bottom: 12px; color: var(--dim); white-space: pre-line; }   /* \n in the text = new line */
+.bar   { height: 4px; border-radius: 2px; background: var(--s3); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 30%; background: var(--acc); border-radius: 2px; }
+.bar.wait i { animation: slide 1.1s linear infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+#btn-cancel { margin-top: 14px; }
+
+#toast { position: absolute; left: calc((100% + var(--pl, 0px) - var(--pr, 0px)) / 2); bottom: 44px; transform: translateX(-50%); max-width: 80%; padding: 9px 14px;
+         background: var(--s3); border: 1px solid var(--hl3); border-radius: var(--r-btn); color: var(--ink); font-size: 12px; }
+#toast.err { border-color: var(--red-line); }

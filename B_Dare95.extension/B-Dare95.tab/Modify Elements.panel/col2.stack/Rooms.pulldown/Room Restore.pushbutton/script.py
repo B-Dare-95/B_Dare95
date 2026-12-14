@@ -85,13 +85,9 @@ def report(doc, results):
 COLS = [("Status", 80), ("Number", 80), ("Name", 200), ("Level", 130),
         ("Data as of", 130), ("Note", 360)]
 
-_BRUSHES = {}
 
 
-def _brush(hex_color):
-    if hex_color not in _BRUSHES:
-        _BRUSHES[hex_color] = BrushConverter().ConvertFromString(hex_color)
-    return _BRUSHES[hex_color]
+_brush = bd.brush   # lib/bd_core.py
 
 
 def _cell(text, width, color, bold=False):

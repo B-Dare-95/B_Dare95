@@ -54,11 +54,7 @@ def elem_name(e):
     return bd.element_name(e, u"?")
 
 
-def brush(hex_code):
-    try:
-        return SolidColorBrush(ColorConverter.ConvertFromString(hex_code))
-    except Exception:
-        return SolidColorBrush(ColorConverter.ConvertFromString("#8D8D8D"))
+brush = bd.brush   # lib/bd_core.py
 
 
 plural = bd.plural

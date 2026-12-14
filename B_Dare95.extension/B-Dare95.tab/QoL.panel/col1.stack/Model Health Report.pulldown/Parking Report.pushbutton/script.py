@@ -43,11 +43,9 @@ SESSION_KEY = "PARKING_REPORT_SESSION"
 NO_LEVEL = u"No level"
 TOTALS_NAME = u"All parking"
 
-_bc = BrushConverter()
 
 
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 # --------------------------------------------------------------- helpers ---

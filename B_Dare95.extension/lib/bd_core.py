@@ -3,8 +3,8 @@
 
 One place for the small pieces every button used to carry its own copy of:
 ElementId numbers, mm <-> feet, names, plurals, parameters, transactions,
-silent Revit warnings, picking, selecting, message boxes and loading
-themed WPF windows from ui.xaml files.
+silent Revit warnings, picking (also inside links), selecting, message
+boxes, WPF brushes and loading themed WPF windows from ui.xaml files.
 
 Usage in a button script:
 
@@ -386,6 +386,65 @@ class ClassFilter(ISelectionFilter):
         return False
 
 
+class PredicateFilter(ISelectionFilter):
+    """Lets an element be picked when test(element) is True. For rules the
+    category / class filters can't express, e.g.
+
+        bd.PredicateFilter(lambda el: isinstance(el, Floor) and has_holes(el))
+
+    allow_references=True also accepts faces / edges (ObjectType.Face etc.).
+    An exception inside test counts as "no" instead of breaking the pick."""
+
+    def __init__(self, test, allow_references=False):
+        self.test = test
+        self.allow_references = allow_references
+
+    def AllowElement(self, el):
+        try:
+            return bool(self.test(el))
+        except Exception:
+            return False
+
+    def AllowReference(self, ref, point):
+        return self.allow_references
+
+
+class LinkedFilter(ISelectionFilter):
+    """For picking elements inside Revit links (ObjectType.LinkedElement).
+    test(linked_element) decides what may be picked:
+
+        ref = uidoc.Selection.PickObject(ObjectType.LinkedElement,
+                                         bd.LinkedFilter(doc, is_stair))
+
+    In LinkedElement mode Revit passes AllowElement the link instance in some
+    versions and the linked element in others, so both are let through there
+    and the real test runs in AllowReference, where the linked id is known."""
+
+    def __init__(self, host_doc, test):
+        self.host_doc = host_doc
+        self.test = test
+
+    def AllowElement(self, el):
+        if isinstance(el, DB.RevitLinkInstance):
+            return True
+        try:
+            return bool(self.test(el))
+        except Exception:
+            return False
+
+    def AllowReference(self, ref, point):
+        try:
+            link = self.host_doc.GetElement(ref.ElementId)
+            if not isinstance(link, DB.RevitLinkInstance):
+                return False
+            link_doc = link.GetLinkDocument()
+            if link_doc is None or not is_valid_eid(ref.LinkedElementId):
+                return False
+            return bool(self.test(link_doc.GetElement(ref.LinkedElementId)))
+        except Exception:
+            return False
+
+
 def pick_element(uidoc, prompt, selection_filter=None):
     """Pick one element in the active document. None when Esc is pressed."""
     try:
@@ -703,6 +762,36 @@ def load_window(path, name="ui.xaml", replace=None):
         return XamlReader.Parse(xaml)
     except Exception as ex:
         raise Exception(u"{0}: {1}".format(os.path.basename(full), ex))
+
+
+_HEX = re.compile(r"^[0-9A-Fa-f]{3}([0-9A-Fa-f]{3}([0-9A-Fa-f]{2})?)?$")
+
+
+def brush(value, fallback="#8D8D8D"):
+    """WPF SolidColorBrush from almost any colour:
+    "#F1C21B", "F1C21B", "#CCF1C21B" (alpha first), "#FC0", "White",
+    an (r, g, b) tuple / list, or a WPF Color.
+    Anything it can't read gives the fallback colour (Carbon grey) instead
+    of an error. Each call returns a new, unfrozen brush."""
+    import clr
+    clr.AddReference("PresentationCore")
+    from System.Windows.Media import Color, ColorConverter, SolidColorBrush
+    try:
+        if isinstance(value, Color):
+            return SolidColorBrush(value)
+        if value is not None and not hasattr(value, "strip"):
+            # (r, g, b) tuple, list or any other indexable of three numbers
+            r, g, b = int(value[0]), int(value[1]), int(value[2])
+            return SolidColorBrush(Color.FromRgb(System.Byte(r), System.Byte(g),
+                                                 System.Byte(b)))
+        text = (value or u"").strip()
+        if _HEX.match(text):
+            text = u"#" + text
+        return SolidColorBrush(ColorConverter.ConvertFromString(text))
+    except Exception:
+        if fallback is None:
+            raise
+        return SolidColorBrush(ColorConverter.ConvertFromString(fallback))
 
 
 def theme_dictionary():

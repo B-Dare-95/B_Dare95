@@ -85,6 +85,7 @@ from System.Windows.Media import BrushConverter
 from pyrevit import script
 from bd_combo_search import enable_combo_search
 import bd_core as bd
+import bd_ui
 
 uidoc = __revit__.ActiveUIDocument  # noqa: F821
 doc = uidoc.Document
@@ -136,14 +137,9 @@ VIEW_ONLY_TYPES = PLAN_TYPES + (ViewType.Section, ViewType.Elevation, ViewType.D
 # Revit links into these views only (no level to place on)
 FORCE_VIEW_ONLY = (ViewType.DraftingView, ViewType.DrawingSheet, ViewType.Legend)
 
-_BC = BrushConverter()
-_BRUSHES = {}
 
 
-def brush(hex_string):
-    if hex_string not in _BRUSHES:
-        _BRUSHES[hex_string] = _BC.ConvertFromString(hex_string)
-    return _BRUSHES[hex_string]
+brush = bd.brush   # lib/bd_core.py
 
 
 id_value = bd.eid_int
@@ -460,37 +456,16 @@ def link_files(entries, ctx, workset):
 # UI
 # ---------------------------------------------------------------------------
 # Window layout: ui.xaml and layers.xaml next to this script (shared colours and styles: lib/bd_theme.xaml)
-def text_block(text, size=12, color=C_TEXT, bold=False):
-    block = TextBlock()
-    block.Text = text
-    block.FontSize = size
-    block.Foreground = brush(color)
-    block.VerticalAlignment = VerticalAlignment.Center
-    block.TextTrimming = TextTrimming.CharacterEllipsis
-    if bold:
-        block.FontWeight = FontWeights.SemiBold
-    return block
+text_block = bd_ui.text   # lib/bd_ui.py
 
 
-def fixed(child, width):
-    holder = Border()
-    holder.Width = width
-    holder.Margin = Thickness(8, 0, 0, 0)
-    holder.VerticalAlignment = VerticalAlignment.Center
-    holder.Child = child
-    return holder
+fixed = bd_ui.fixed   # lib/bd_ui.py
 
 
 def chip(text, back, fore):
-    border = Border()
-    border.Background = brush(back)
-    border.CornerRadius = CornerRadius(9)
-    border.Padding = Thickness(8, 1, 8, 1)
-    border.Margin = Thickness(12, 0, 0, 0)
-    border.VerticalAlignment = VerticalAlignment.Center
-    block = text_block(text, 10, fore, bold=True)
-    border.Child = block
-    return border, block
+    border = bd_ui.chip(text, back, fore, size=10, bold=True, radius=9,
+                        padding=(8, 1, 8, 1), margin=(12, 0, 0, 0), center=True)
+    return border, border.Child
 
 
 def make_combo(window, items, index):

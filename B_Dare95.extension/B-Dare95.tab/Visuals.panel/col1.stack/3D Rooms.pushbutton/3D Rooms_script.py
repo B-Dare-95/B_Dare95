@@ -161,8 +161,7 @@ def dc3d_color(rgb, transparency):
     return DB.ColorWithTransparency(red, green, blue, transparency)
 
 
-def wpf_brush(rgb):
-    return SolidColorBrush(WpfColor.FromRgb(int(rgb[0]), int(rgb[1]), int(rgb[2])))
+wpf_brush = bd.brush   # lib/bd_core.py
 
 
 def contrast_brush(rgb):

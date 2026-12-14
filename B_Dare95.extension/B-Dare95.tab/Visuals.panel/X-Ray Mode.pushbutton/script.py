@@ -88,9 +88,7 @@ C_LINE    = '#393939'
 C_ERROR   = '#FA4D56'
 C_OK      = '#42BE65'
 
-_brush_conv = BrushConverter()
-def brush(hex_code):
-    return _brush_conv.ConvertFromString(hex_code)
+brush = bd.brush   # lib/bd_core.py
 
 # ── ElementId Compatibility ────────────────────────────────────────────────────
 eid_value = bd.eid_int

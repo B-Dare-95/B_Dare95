@@ -210,49 +210,6 @@ def is_stair_element(element):
                       int(BuiltInCategory.OST_StairsRuns))
 
 
-class HostStairFilter(ISelectionFilter):
-    """Stairs in the active document."""
-
-    def AllowElement(self, element):
-        return is_stair_element(element)
-
-    def AllowReference(self, reference, point):
-        return True
-
-
-class LinkedStairFilter(ISelectionFilter):
-    """Stairs inside Revit links.
-
-    In LinkedElement mode Revit hands AllowElement the RevitLinkInstance in some
-    versions and the linked element in others, so accept both and do the real
-    category test in AllowReference, where the linked id is always available.
-    """
-
-    def __init__(self, host_doc):
-        self.host_doc = host_doc
-
-    def AllowElement(self, element):
-        if isinstance(element, RevitLinkInstance):
-            return True
-        return is_stair_element(element)
-
-    def AllowReference(self, reference, point):
-        try:
-            link = self.host_doc.GetElement(reference.ElementId)
-            if not isinstance(link, RevitLinkInstance):
-                return False
-            link_doc = link.GetLinkDocument()
-            if link_doc is None:
-                return False
-            linked_id = reference.LinkedElementId
-            if linked_id is None or linked_id == ElementId.InvalidElementId:
-                return False
-            return is_stair_element(link_doc.GetElement(linked_id))
-        except Exception:
-            # never let a filter exception kill the pick loop
-            return False
-
-
 # ---------------------------------------------------------------------------
 # Run data
 # ---------------------------------------------------------------------------
@@ -1075,11 +1032,11 @@ def main():
 
     if mode == "link":
         object_type = ObjectType.LinkedElement
-        pick_filter = LinkedStairFilter(doc)
+        pick_filter = bd.LinkedFilter(doc, is_stair_element)
         prompt = "Select a stair run  -  Esc to finish"
     else:
         object_type = ObjectType.Element
-        pick_filter = HostStairFilter()
+        pick_filter = bd.PredicateFilter(is_stair_element, allow_references=True)
         prompt = "Select a stair run  -  Esc to finish"
 
     created = 0

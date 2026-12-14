@@ -61,11 +61,9 @@ KIND_NAMES = {
 
 SESSION_KEY = "WORKSET_COUNTER_SESSION"
 
-_bc = BrushConverter()
 
 
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 # --------------------------------------------------------------- helpers ---

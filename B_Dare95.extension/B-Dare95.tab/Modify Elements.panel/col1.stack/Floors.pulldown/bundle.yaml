@@ -2,3 +2,5 @@ layout:
   - "Match Floor Height"
   - "Open Floor by Linked Shafts"
   - "Split Floors"
+  - "Floor Peeler"
+  - "Roof Peeler"

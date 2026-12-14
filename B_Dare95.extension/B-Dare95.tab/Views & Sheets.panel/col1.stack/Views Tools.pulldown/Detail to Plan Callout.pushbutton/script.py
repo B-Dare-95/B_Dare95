@@ -608,11 +608,9 @@ def convert_one(row, vft_id, tpl_choice, ref_index, view_ref_ids):
 
 W_CHECK, W_NAME, W_PARENT, W_SCALE, W_SHEET, W_STATUS = 34, 250, 210, 64, 200, 270
 
-_conv = BrushConverter()
 
 
-def brush(hex_value):
-    return _conv.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 BR_CARD = brush("#262626")

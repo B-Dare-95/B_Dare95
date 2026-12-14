@@ -79,6 +79,10 @@ mm_to_ft = bd.mm_to_ft
 ft_to_mm = bd.ft_to_mm
 
 
+def is_stairs_run(el):
+    return isinstance(el, StairsRun)
+
+
 def type_name(el):
     for bip in (BuiltInParameter.SYMBOL_NAME_PARAM,
                 BuiltInParameter.ALL_MODEL_TYPE_NAME):
@@ -135,42 +139,17 @@ def cut_plane_info(v):
 # --------------------------------------------------------------------------
 # Selection
 # --------------------------------------------------------------------------
-class HostRunFilter(ISelectionFilter):
-    def AllowElement(self, el):
-        return isinstance(el, StairsRun)
-
-    def AllowReference(self, ref, pt):
-        return True
-
-
-class LinkedRunFilter(ISelectionFilter):
-    def __init__(self, host_doc):
-        self.host_doc = host_doc
-
-    def AllowElement(self, el):
-        return isinstance(el, RevitLinkInstance)
-
-    def AllowReference(self, ref, pt):
-        link = self.host_doc.GetElement(ref.ElementId)
-        if not isinstance(link, RevitLinkInstance):
-            return False
-        ldoc = link.GetLinkDocument()
-        if ldoc is None:
-            return False
-        return isinstance(ldoc.GetElement(ref.LinkedElementId), StairsRun)
-
-
 def pick_run(use_link):
     """Returns (run, transform link->host, run's document)."""
     if use_link:
         ref = uidoc.Selection.PickObject(
-            ObjectType.LinkedElement, LinkedRunFilter(doc),
+            ObjectType.LinkedElement, bd.LinkedFilter(doc, is_stairs_run),
             "Pick a LINKED stair run (Tab to cycle, Esc to finish)")
         link = doc.GetElement(ref.ElementId)
         ldoc = link.GetLinkDocument()
         return ldoc.GetElement(ref.LinkedElementId), link.GetTotalTransform(), ldoc
     ref = uidoc.Selection.PickObject(
-        ObjectType.Element, HostRunFilter(),
+        ObjectType.Element, bd.PredicateFilter(is_stairs_run, allow_references=True),
         "Pick a stair run (Tab to cycle, Esc to finish)")
     return doc.GetElement(ref.ElementId), Transform.Identity, doc
 

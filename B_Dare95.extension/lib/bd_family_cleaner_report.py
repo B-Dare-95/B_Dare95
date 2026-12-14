@@ -58,11 +58,9 @@ STATUS_COLORS = {
     "warn": ("#3A2E06", "#FDDC69"),
 }
 
-_bc = BrushConverter()
 
 
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 plural = bd.plural

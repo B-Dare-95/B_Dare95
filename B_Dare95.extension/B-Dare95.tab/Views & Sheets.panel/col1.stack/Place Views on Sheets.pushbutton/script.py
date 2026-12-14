@@ -21,7 +21,9 @@ How-to:
 -> Pick how to arrange them: From center, Left to right or Right to left
 -> Drag a view to pin it; arrow keys nudge the selected view 5 mm (Shift for 1 mm)
 -> Type the detail number in the small box on each view
--> Views that don't fit are listed under the sheet: move them to another sheet or remove them
+-> A view that doesn't fit stays where you dropped it, in red (hover it to see why), and is
+   listed under the sheet: drag it to a free spot, move it to another sheet or remove it
+-> Saving a sheet with red views asks first; they are placed where they sit
 -> Click "Save Sheet", build the next set, then click "Place all Sheets"
 __________________________________________________
 Author: Mohamed Bedair"""
@@ -139,6 +141,7 @@ GLYPH_PIN = u"\uE718"
 GLYPH_PINNED = u"\uE840"
 GLYPH_CLOSE = u"\uE711"
 GLYPH_WARN = u"\uE7BA"
+UNFIT_MSG = u"Views in red don't fit. Hover one to see why, then move it or remove it."
 
 MODS_NONE = getattr(ModifierKeys, "None")
 DROP_NONE = getattr(DragDropEffects, "None")
@@ -633,10 +636,22 @@ class Entry(object):
         self.info = info
         self.det = det
         self.pin = False
+        self.pin_seq = 0            # when it was pinned: a later pin is the one that turns red
         self.fit = False
         self.x = self.y = 0.0
+        self.has_xy = False         # False until it is dropped at a point or arranged
         info.ensure_size()
         self.w, self.h = info.w, info.h
+
+
+_PIN_SEQ = [0]
+
+
+def pin_here(e):
+    """Pin a view where it is, as the most recent pin."""
+    _PIN_SEQ[0] += 1
+    e.pin = True
+    e.pin_seq = _PIN_SEQ[0]
 
 
 class Card(object):
@@ -795,13 +810,12 @@ def layout(card, gap):
     for e in card.views:
         e.w, e.h = e.info.w, e.info.h
         e.fit = False
-    for e in card.views:
-        if e.pin:
-            if inside(da, e) and not any(overlaps(e, b, gap) for b in boxes):
-                boxes.append(e)
-                e.fit = True
-            else:
-                e.pin = False
+    # pinned views stay exactly where they were put. One that sticks out of the
+    # drawing area or overlaps something pinned before it is shown in red.
+    # Every pinned view is kept clear of by the views that are arranged.
+    for e in sorted([v for v in card.views if v.pin], key=lambda v: v.pin_seq):
+        e.fit = inside(da, e) and not any(overlaps(e, b, gap) for b in boxes)
+        boxes.append(e)
     queue = [e for e in card.views if not e.pin]
     for _ in range(8):
         if not queue:
@@ -818,9 +832,41 @@ def layout(card, gap):
         if not best:
             break
         for e, x, y in best:
-            e.x, e.y, e.fit = x, y, True
+            e.x, e.y, e.fit, e.has_xy = x, y, True, True
             boxes.append(e)
         queue = [e for e in queue if not e.fit]
+    # views that don't fit stay where they were dropped (shown in red);
+    # one added without a drop point starts at the drawing area's corner
+    for e in card.views:
+        if not e.fit:
+            if not e.has_xy:
+                e.x, e.y, e.has_xy = da[0], da[1], True
+            # keep it on the sheet (e.g. after a switch to a smaller title block)
+            e.x, e.y = clamp_to_sheet(card.geo, e.x, e.y, e.w, e.h)
+
+
+def clamp_to_sheet(geo, x, y, w, h):
+    """Keep a box on the sheet: inside it when it is smaller, covering as
+    much of it as possible when it is bigger."""
+    return (min(max(x, min(0.0, geo.w - w)), max(0.0, geo.w - w)),
+            min(max(y, min(0.0, geo.h - h)), max(0.0, geo.h - h)))
+
+
+def unfit_reason(card, e, gap=0.0):
+    """Why a view doesn't fit its sheet, in words."""
+    ax, ay, aw, ah = card.geo.da
+    if e.w > aw + EPS or e.h > ah + EPS:
+        return u"It is bigger than the drawing area ({0:.0f} \u00D7 {1:.0f} mm, the area is {2:.0f} \u00D7 {3:.0f} mm)".format(
+            e.w, e.h, aw, ah)
+    if e.pin:
+        if not inside(card.geo.da, e):
+            return u"It sticks out of the drawing area"
+        hit = [o for o in list(card.occ) + [v for v in card.views if v is not e and (v.fit or v.pin)]
+               if overlaps(e, o, gap)]
+        if hit:
+            names = [getattr(o, "info", None) and o.info.name or o.name for o in hit[:2]]
+            return u"It overlaps {0}{1}".format(u", ".join(names), u" and more" if len(hit) > 2 else u"")
+    return u"There is no free space this big left on the sheet ({0:.0f} \u00D7 {1:.0f} mm)".format(e.w, e.h)
 
 
 def duplicate_checker(card):
@@ -971,6 +1017,9 @@ class PlaceViewsWindow(object):
 
         # B-Dare95 windows are always dark (bd_theme.xaml)
         self.red = SolidColorBrush(Color.FromRgb(255, 107, 107))
+        self.red_fill = SolidColorBrush(Color.FromArgb(56, 255, 107, 107))
+        self.red_fill_sel = SolidColorBrush(Color.FromArgb(96, 255, 107, 107))
+        self.clear = SolidColorBrush(Color.FromArgb(0, 0, 0, 0))   # hit-testable, unlike None
         self.txtMsg.Foreground = self.red
 
         self.cfg = script.get_config()
@@ -1357,19 +1406,25 @@ class PlaceViewsWindow(object):
         if self.card() is None:
             self.msg(u"Add a sheet first")
             return
-        self.add_views(self.act, ids)
+        at = None
+        if getattr(self, "k", 0):
+            p = e.GetPosition(self.cnv)
+            at = (p.X / self.k, p.Y / self.k)
+        self.add_views(self.act, ids, at)
 
-    def add_views(self, index, ids):
+    def add_views(self, index, ids, at=None):
+        """at: the drop point on the sheet (mm). Views that don't fit are
+        left there; views that fit are arranged as usual."""
         need = [self.views_by_id[v] for v in ids if v in self.views_by_id and not self.views_by_id[v].known]
         if need:
             def job(uiapp):
                 for i in need:
                     i.ensure_size()
-            self.api(job, lambda r: self._add_views(index, ids))
+            self.api(job, lambda r: self._add_views(index, ids, at))
             return
-        self._add_views(index, ids)
+        self._add_views(index, ids, at)
 
-    def _add_views(self, index, ids):
+    def _add_views(self, index, ids, at=None):
         if index >= len(self.cards):
             return
         card = self.cards[index]
@@ -1383,7 +1438,13 @@ class PlaceViewsWindow(object):
                 continue
             if any(x.info.vid == vid for x in card.views):
                 continue
-            card.views.append(Entry(info, next_detail(card)))
+            ent = Entry(info, next_detail(card))
+            if at is not None and card.geo is not None:
+                # centred on the drop point; several views step down-right
+                ent.x, ent.y = clamp_to_sheet(card.geo, at[0] - ent.w / 2.0 + added * 10.0,
+                                              at[1] - ent.h / 2.0 + added * 10.0, ent.w, ent.h)
+                ent.has_xy = True
+            card.views.append(ent)
             added += 1
         self.act = index
         self.sel_block = len(card.views) - 1 if added else None
@@ -1606,7 +1667,7 @@ class PlaceViewsWindow(object):
                 w.Foreground = self.red
                 w.Margin = Thickness(6, 0, 0, 0)
                 w.VerticalAlignment = VerticalAlignment.Center
-                w.ToolTip = u"Some views don't fit"
+                w.ToolTip = u"Some views don't fit (shown in red)"
                 sp.Children.Add(w)
             x = self.icon_button(GLYPH_CLOSE, u"Remove this sheet from the board")
             x.Margin = Thickness(4, 0, 0, 0)
@@ -1774,7 +1835,16 @@ class PlaceViewsWindow(object):
         for i, e in enumerate(c.views):
             if e.fit:
                 cnv.Children.Add(self.make_block(c, i, e, k, bad))
+        # views that don't fit go on top, in red, at their real size
+        for i, e in enumerate(c.views):
+            if not e.fit:
+                cnv.Children.Add(self.make_block(c, i, e, k, bad))
         self.refresh_duplicates()
+
+    def block_fill(self, e, selected):
+        if not e.fit:
+            return self.red_fill_sel if selected else self.red_fill
+        return self.br("HoverBrush") if selected else self.br("SurfaceBrush")
 
     def make_block(self, card, i, e, k, bad):
         sel = self.sel_block == i
@@ -1783,15 +1853,21 @@ class PlaceViewsWindow(object):
         g.Height = e.h * k
         g.ClipToBounds = True
         g.Cursor = Cursors.SizeAll
-        g.ToolTip = u"{0}\n{1}{2}\n{3:.0f} \u00D7 {4:.0f} mm{5}".format(
+        why = (u"\n\nDoesn't fit: " + unfit_reason(card, e, self.gap) +
+               u"\nDrag it to a free spot, or remove it.") if not e.fit else u""
+        g.ToolTip = u"{0}\n{1}{2}\n{3:.0f} \u00D7 {4:.0f} mm{5}{6}".format(
             e.info.name, e.info.vtype, (u" \u00B7 " + e.info.scale) if e.info.scale else u"",
-            e.w, e.h, u"\nPinned" if e.pin else u"")
+            e.w, e.h, u"\nPinned" if e.pin else u"", why)
         r = Rectangle()
-        r.Fill = self.br("HoverBrush") if sel else self.br("SurfaceBrush")
-        r.Stroke = self.br("TextBrush") if e.pin else self.br("SubtextBrush")
-        r.StrokeThickness = 2 if sel else 1
-        if not e.pin:
-            r.StrokeDashArray = dashes(5, 3)
+        r.Fill = self.block_fill(e, sel)
+        if not e.fit:
+            r.Stroke = self.red
+            r.StrokeThickness = 2
+        else:
+            r.Stroke = self.br("TextBrush") if e.pin else self.br("SubtextBrush")
+            r.StrokeThickness = 2 if sel else 1
+            if not e.pin:
+                r.StrokeDashArray = dashes(5, 3)
         r.RadiusX = r.RadiusY = 3
         g.Children.Add(r)
         self.block_rects[i] = r
@@ -1840,6 +1916,15 @@ class PlaceViewsWindow(object):
         det.KeyDown += self.on_det_key
         bottom.Children.Add(det)
         self.det_boxes.append((det, e))
+        if not e.fit:
+            nf = TextBlock()
+            nf.Text = u"Doesn't fit"
+            nf.FontSize = 10
+            nf.FontWeight = FontWeights.SemiBold
+            nf.Margin = Thickness(6, 0, 0, 0)
+            nf.Foreground = self.red
+            nf.VerticalAlignment = VerticalAlignment.Center
+            bottom.Children.Add(nf)
         if e.info.scale:
             sc = TextBlock()
             sc.Text = e.info.scale
@@ -1876,7 +1961,9 @@ class PlaceViewsWindow(object):
             any_bad = True
         if any_bad:
             self.msg(u"Detail numbers must be filled in and unique on each sheet")
-        elif self.txtMsg.Text.startswith(u"Detail numbers"):
+        elif any(not v.fit for v in c.views):
+            self.msg(UNFIT_MSG)
+        elif self.txtMsg.Text.startswith(u"Detail numbers") or self.txtMsg.Text == UNFIT_MSG:
             self.msg()
 
     def on_det(self, idx, box):
@@ -1896,7 +1983,10 @@ class PlaceViewsWindow(object):
         c = self.card()
         if c is None:
             return
-        c.views[idx].pin = not c.views[idx].pin
+        if c.views[idx].pin:
+            c.views[idx].pin = False
+        else:
+            pin_here(c.views[idx])
         self.relayout(c)
         self.render_editor()
 
@@ -1915,6 +2005,7 @@ class PlaceViewsWindow(object):
         if self.sel_block is not None:
             self.sel_block = None
             self.draw_canvas()
+            self.render_unfit()
 
     def on_block_down(self, idx, blk, e):
         if ancestor(e.OriginalSource, TextBox) or ancestor(e.OriginalSource, Button):
@@ -1925,6 +2016,9 @@ class PlaceViewsWindow(object):
         old = self.sel_block
         self.sel_block = idx
         for j, r in self.block_rects.items():
+            if j < len(c.views) and not c.views[j].fit:
+                r.Fill = self.block_fill(c.views[j], j == idx)
+                continue
             r.StrokeThickness = 2 if j == idx else 1
             r.Fill = self.br("HoverBrush") if j == idx else self.br("SurfaceBrush")
         ent = c.views[idx]
@@ -1965,10 +2059,17 @@ class PlaceViewsWindow(object):
             for v in cys:
                 if abs(ry - v) < by:
                     by, ny = abs(ry - v), v
-        nx = min(max(nx, ax), ax + aw - ent.w)
-        ny = min(max(ny, ay), ay + ah - ent.h)
+        if ent.w <= aw + EPS and ent.h <= ah + EPS:
+            nx = min(max(nx, ax), ax + aw - ent.w)
+            ny = min(max(ny, ay), ay + ah - ent.h)
+        else:
+            # bigger than the drawing area: it can go anywhere on the sheet
+            nx, ny = clamp_to_sheet(c.geo, nx, ny, ent.w, ent.h)
         probe = Rect(nx, ny, ent.w, ent.h)
-        d["bad"] = any(overlaps(probe, b, gap) for b in others)
+        # arranged views make room when it is dropped, so only already placed
+        # and pinned views count as a collision
+        fixed = list(c.occ) + [o for j, o in enumerate(c.views) if j != idx and o.pin]
+        d["bad"] = not inside(c.geo.da, probe) or any(overlaps(probe, b, gap) for b in fixed)
         d["nx"], d["ny"], d["moved"] = nx, ny, True
         Canvas.SetLeft(blk, nx * k)
         Canvas.SetTop(blk, ny * k)
@@ -1976,6 +2077,7 @@ class PlaceViewsWindow(object):
         if r is not None:
             r.Stroke = self.red if d["bad"] else self.br("TextBrush")
             r.StrokeDashArray = None
+            r.Fill = self.red_fill_sel if d["bad"] else self.br("HoverBrush")
 
     def on_block_up(self, idx, blk, e):
         d = self.drag
@@ -1985,15 +2087,17 @@ class PlaceViewsWindow(object):
         blk.ReleaseMouseCapture()
         c = self.card()
         if d["moved"]:
+            # it stays where it was dropped and is pinned there; if it collides
+            # with a pinned view it is shown in red until it is moved clear
             ent = c.views[idx]
-            if d["bad"]:
-                self.msg(u"Views can't overlap, so it went back to its place")
-            else:
-                ent.x, ent.y, ent.pin = d["nx"], d["ny"], True
-                self.msg()
-                self.relayout(c)
+            ent.x, ent.y = d["nx"], d["ny"]
+            pin_here(ent)
+            self.msg()
+            self.relayout(c)
             self.render_editor()
             self.render_tabs()
+        elif idx < len(c.views) and not c.views[idx].fit:
+            self.render_unfit()     # highlight its row in the list
         e.Handled = True
 
     def on_key(self, s, e):
@@ -2008,24 +2112,30 @@ class PlaceViewsWindow(object):
         if c is None or self.sel_block >= len(c.views):
             return
         ent = c.views[self.sel_block]
-        if not ent.fit:
-            return
         step = 1.0 if (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift else STEP
         dx, dy = moves[e.Key]
-        probe = Rect(ent.x + dx * step, ent.y + dy * step, ent.w, ent.h)
-        others = list(c.occ) + [o for j, o in enumerate(c.views) if j != self.sel_block and o.fit]
-        if inside(c.geo.da, probe) and not any(overlaps(probe, b, self.gap) for b in others):
-            ent.x, ent.y, ent.pin = probe.x, probe.y, True
-            self.relayout(c)
-            self.draw_canvas()
+        ax, ay, aw, ah = c.geo.da
+        nx, ny = ent.x + dx * step, ent.y + dy * step
+        if ent.w <= aw + EPS and ent.h <= ah + EPS:
+            nx = min(max(nx, ax), ax + aw - ent.w)
+            ny = min(max(ny, ay), ay + ah - ent.h)
+        else:
+            nx, ny = clamp_to_sheet(c.geo, nx, ny, ent.w, ent.h)
+        ent.x, ent.y = nx, ny
+        pin_here(ent)
+        self.relayout(c)
+        self.draw_canvas()
+        self.render_tabs()
+        self.render_unfit()
         e.Handled = True
 
     # ---------------------------------------------------------------- views that don't fit
     def render_unfit(self):
+        """The list under the sheet: every view in red on this sheet, to find,
+        move to another sheet or remove. The views stay on the sheet."""
         self.pnlUnfit.Children.Clear()
         c = self.card()
-        rows = [(i, e) for i, e in enumerate(c.views)] if c else []
-        rows = [(i, e) for i, e in rows if not e.fit]
+        rows = [(i, e) for i, e in enumerate(c.views) if not e.fit] if c and c.geo else []
         self.cardUnfit.Visibility = Visibility.Visible if rows else Visibility.Collapsed
         if not rows:
             return
@@ -2033,6 +2143,9 @@ class PlaceViewsWindow(object):
         for i, e in rows:
             dp = DockPanel()
             dp.Margin = Thickness(0, 2, 0, 2)
+            dp.Background = self.br("HoverBrush") if self.sel_block == i else self.clear
+            dp.Cursor = Cursors.Hand
+            dp.ToolTip = u"{0}\n{1}\nClick to select it on the sheet.".format(e.info.name, unfit_reason(c, e, self.gap))
             x = self.icon_button(GLYPH_CLOSE, u"Remove from this sheet")
             x.Click += (lambda idx: (lambda s, a: self.remove_view(idx)))(i)
             DockPanel.SetDock(x, Dock.Right)
@@ -2070,12 +2183,22 @@ class PlaceViewsWindow(object):
             DockPanel.SetDock(size, Dock.Right)
             dp.Children.Add(size)
             t = TextBlock()
-            t.Text = u"{0}  (doesn't fit)".format(e.info.name)
+            t.Text = e.info.name
             t.Foreground = self.red
             t.TextTrimming = TextTrimming.CharacterEllipsis
             t.VerticalAlignment = VerticalAlignment.Center
+            t.Margin = Thickness(4, 0, 0, 0)
             dp.Children.Add(t)
+            dp.MouseLeftButtonUp += (lambda idx: (lambda s, a: self.select_unfit(idx, a)))(i)
             self.pnlUnfit.Children.Add(dp)
+
+    def select_unfit(self, idx, e):
+        if ancestor(e.OriginalSource, ComboBox) or ancestor(e.OriginalSource, Button):
+            return
+        self.sel_block = idx
+        self.canvas_active = True
+        self.draw_canvas()
+        self.render_unfit()
 
     def move_unfit(self, idx, box):
         item = box.SelectedItem
@@ -2130,9 +2253,6 @@ class PlaceViewsWindow(object):
             if not c.views:
                 self.msg(u"{0} has no views. Add views or remove the sheet.".format(c.num or u"A sheet"))
                 return
-            if any(not v.fit for v in c.views):
-                self.msg(u"{0}: move or remove the views that don't fit first".format(c.num))
-                return
             bad = duplicate_checker(c)
             if any(bad(v) for v in c.views):
                 self.msg(u"{0}: fix the detail numbers first".format(c.num))
@@ -2150,9 +2270,36 @@ class PlaceViewsWindow(object):
                     return
                 c.num = num
                 c.name = c.name.strip() or u"Unnamed"
+        unfit = [(c, v) for c in self.cards for v in c.views if not v.fit]
+        if not unfit:
+            self._save_set()
+            return
+        one = len(unfit) == 1
+        heading = u"{0} {1} fit".format(bd.plural(len(unfit), u"view"), u"doesn't" if one else u"don't")
+        text = (u"{0} the drawing area of {1} sheet or {2} another view. "
+                u"If you save, {3} will be placed exactly where {3} {4} now, "
+                u"so {3} may stick out of the title block or cover other views.\n\n"
+                u"Save the sheet anyway?").format(
+            u"It doesn't fit" if one else u"They don't fit", u"its" if one else u"their",
+            u"overlaps" if one else u"overlap", u"it" if one else u"they", u"sits" if one else u"sit")
+        details = u"\n".join(u"{0}: {1}  ({2:.0f} \u00D7 {3:.0f} mm)".format(c.num, v.info.name, v.w, v.h)
+                              for c, v in unfit)
+
+        def job(uiapp):
+            return bd.confirm(text, TITLE, heading=heading, details=details, default_yes=False)
+
+        def done(ok):
+            if ok:
+                self._save_set()
+            else:
+                self.msg(UNFIT_MSG)
+        self.api(job, done)
+
+    def _save_set(self):
         for c in self.cards:
             for v in c.views:
-                v.pin = True
+                if not v.pin:
+                    pin_here(v)
         self.sets.append(list(self.cards))
         self.cards = []
         self.act = -1
@@ -2242,7 +2389,7 @@ class PlaceViewsWindow(object):
             for c in st:
                 lines.append(u"   {0} {1} ({2})".format(c.num, c.name, u"existing" if c.existing else u"new"))
                 for v in c.views:
-                    lines.append(u"      {0}  {1}".format(v.det, v.info.name))
+                    lines.append(u"      {0}  {1}{2}".format(v.det, v.info.name, u"  (doesn't fit)" if not v.fit else u""))
         note = u""
         if self.cards:
             note = u"\n\nThe {0} on the board {1} not saved as a set and won't be placed.".format(

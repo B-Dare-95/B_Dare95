@@ -29,6 +29,7 @@ import clr
 clr.AddReference("System")
 from System.Collections.Generic import List
 import bd_core as bd
+import bd_geom
 
 #==================================================
 # VARIABLES
@@ -67,38 +68,11 @@ def count_hosted(host):
 #==================================================
 # FUNCTIONS - boundary loops
 #==================================================
-def chain_curves(curves):
-    """Order a flat list of curves into closed CurveLoops (reversing curves where needed)."""
-    remaining = list(curves)
-    loops     = []
-    while remaining:
-        chain = [remaining.pop(0)]
-        start = chain[0].GetEndPoint(0)
-        while not chain[-1].GetEndPoint(1).IsAlmostEqualTo(start, TOL):
-            end = chain[-1].GetEndPoint(1)
-            nxt = None
-            for i, crv in enumerate(remaining):
-                if crv.GetEndPoint(0).IsAlmostEqualTo(end, TOL):
-                    nxt = remaining.pop(i)
-                    break
-                if crv.GetEndPoint(1).IsAlmostEqualTo(end, TOL):
-                    nxt = remaining.pop(i).CreateReversed()
-                    break
-            if nxt is None:
-                raise ValueError("the sketch has an open boundary loop")
-            chain.append(nxt)
-        loop = CurveLoop()
-        for crv in chain:
-            loop.Append(crv)
-        loops.append(loop)
-    return loops
-
-
 def get_sketch_loops(host):
     sketch = doc.GetElement(host.SketchId)
     loops  = []
     for curve_array in sketch.Profile:
-        loops.extend(chain_curves([c for c in curve_array]))
+        loops.extend(bd_geom.chain_loops([c for c in curve_array], TOL))
     return loops
 
 
@@ -116,19 +90,6 @@ def loop_probe_point(loop):
         return crv.Evaluate(0.5, True)
 
 
-def point_in_polygon(x, y, poly):
-    inside = False
-    j = len(poly) - 1
-    for i in range(len(poly)):
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        if (yi > y) != (yj > y):
-            if x < (xj - xi) * (y - yi) / (yj - yi) + xi:
-                inside = not inside
-        j = i
-    return inside
-
-
 def group_loops(loops):
     """Group loops into pieces: [outline, hole, hole, ...] per piece.
     Nesting depth decides the role: even = outline, odd = hole of its direct parent."""
@@ -137,7 +98,7 @@ def group_loops(loops):
     parents = []
     for i in range(len(loops)):
         parents.append([j for j in range(len(loops))
-                        if j != i and point_in_polygon(probes[i].X, probes[i].Y, polys[j])])
+                        if j != i and bd_geom.point_in_polygon(probes[i].X, probes[i].Y, polys[j])])
     depth = [len(p) for p in parents]
 
     groups = {}

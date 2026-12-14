@@ -598,13 +598,9 @@ def selected_scope():
 # =========================================================================
 # Window layout: ui.xaml next to this script (shared colours and styles: lib/bd_theme.xaml)
 
-_brushes = {}
 
 
-def brush(hexs):
-    if hexs not in _brushes:
-        _brushes[hexs] = SolidColorBrush(ColorConverter.ConvertFromString(hexs))
-    return _brushes[hexs]
+brush = bd.brush   # lib/bd_core.py
 
 
 # =========================================================================

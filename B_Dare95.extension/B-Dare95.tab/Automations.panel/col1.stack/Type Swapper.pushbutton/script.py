@@ -53,14 +53,7 @@ doc = revit.doc
 #  Color / brush helpers
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _b(h):
-    """Create a SolidColorBrush from a hex colour string."""
-    h = h.lstrip('#')
-    return SolidColorBrush(Color.FromRgb(
-        System.Byte(int(h[0:2], 16)),
-        System.Byte(int(h[2:4], 16)),
-        System.Byte(int(h[4:6], 16))
-    ))
+_b = bd.brush   # lib/bd_core.py
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  Revit data helpers

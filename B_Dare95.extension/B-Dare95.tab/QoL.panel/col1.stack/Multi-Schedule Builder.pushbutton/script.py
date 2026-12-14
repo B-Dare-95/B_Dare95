@@ -93,13 +93,9 @@ ERROR, OK_GREEN = "#FA4D56", "#A7F0BA"
 id_val = bd.eid_int
 
 
-_brushes = {}
 
 
-def brush(hexs):
-    if hexs not in _brushes:
-        _brushes[hexs] = SolidColorBrush(ColorConverter.ConvertFromString(hexs))
-    return _brushes[hexs]
+brush = bd.brush   # lib/bd_core.py
 
 
 DARK_TEXT = SolidColorBrush(ColorConverter.ConvertFromString("#141414"))

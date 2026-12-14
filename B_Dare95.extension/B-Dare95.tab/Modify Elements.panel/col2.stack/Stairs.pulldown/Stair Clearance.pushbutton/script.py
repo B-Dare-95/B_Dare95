@@ -332,43 +332,6 @@ def is_stair_element(element):
                       int(BuiltInCategory.OST_StairsRuns))
 
 
-class HostStairFilter(ISelectionFilter):
-
-    def AllowElement(self, element):
-        return is_stair_element(element)
-
-    def AllowReference(self, reference, point):
-        return True
-
-
-class LinkedStairFilter(ISelectionFilter):
-    """Resolves link instance -> link document -> real element before testing it."""
-
-    def __init__(self, host_doc):
-        self.host_doc = host_doc
-
-    def AllowElement(self, element):
-        # Revit is inconsistent across versions about whether it hands over the
-        # link instance or the element inside it, so accept both.
-        if isinstance(element, RevitLinkInstance):
-            return True
-        return is_stair_element(element)
-
-    def AllowReference(self, reference, point):
-        # An exception raised inside a selection filter tears the whole pick down
-        # with no usable message, so this one is swallowed deliberately.
-        try:
-            link_inst = self.host_doc.GetElement(reference.ElementId)
-            if not isinstance(link_inst, RevitLinkInstance):
-                return False
-            link_doc = link_inst.GetLinkDocument()
-            if link_doc is None:
-                return False
-            return is_stair_element(link_doc.GetElement(reference.LinkedElementId))
-        except Exception:
-            return False
-
-
 def ask_pick_mode():
     """TaskDialog: host model or linked model. Returns 'host', 'link' or None."""
     dialog = TaskDialog("Stair Clear Height Line")
@@ -777,8 +740,8 @@ def main():
     up_offset = view_up_vector(view).Multiply(mm_to_ft(settings["offset_mm"]))
     min_length = doc.Application.ShortCurveTolerance
 
-    host_filter = HostStairFilter()
-    link_filter = LinkedStairFilter(doc)
+    host_filter = bd.PredicateFilter(is_stair_element, allow_references=True)
+    link_filter = bd.LinkedFilter(doc, is_stair_element)
 
     log = []
     seen_runs = set()

@@ -113,6 +113,7 @@ from System.Windows.Shapes import Ellipse
 from System.Windows.Threading import Dispatcher, DispatcherFrame, DispatcherPriority
 from bd_combo_search import enable_combo_search
 import bd_core as bd
+import bd_ui
 
 try:
     from System.Diagnostics import Process, ProcessStartInfo
@@ -142,14 +143,9 @@ CHIP = {
     "na": ("#2E2E2E", "#8D8D8D"),
 }
 
-_BC = BrushConverter()
-_BRUSH_CACHE = {}
 
 
-def brush(hex_string):
-    if hex_string not in _BRUSH_CACHE:
-        _BRUSH_CACHE[hex_string] = _BC.ConvertFromString(hex_string)
-    return _BRUSH_CACHE[hex_string]
+brush = bd.brush   # lib/bd_core.py
 
 
 # Column widths, shared between the header row and the data rows
@@ -970,16 +966,7 @@ def attach_inspections(rows):
 # ---------------------------------------------------------------------------
 # Small UI builders
 # ---------------------------------------------------------------------------
-def text_block(text, size=12, color=C_TEXT, bold=False):
-    block = TextBlock()
-    block.Text = text
-    block.FontSize = size
-    block.Foreground = brush(color)
-    block.VerticalAlignment = VerticalAlignment.Center
-    block.TextTrimming = TextTrimming.CharacterEllipsis
-    if bold:
-        block.FontWeight = FontWeights.SemiBold
-    return block
+text_block = bd_ui.text   # lib/bd_ui.py
 
 
 def note(text, color=C_SUBTEXT, margin=None):
@@ -992,20 +979,7 @@ def note(text, color=C_SUBTEXT, margin=None):
     return block
 
 
-def fixed(child, width, center=True):
-    """A fixed-width cell for the right side of a row."""
-    holder = Border()
-    holder.Width = width
-    holder.Margin = Thickness(8, 0, 0, 0)
-    holder.VerticalAlignment = VerticalAlignment.Center
-    if child is not None:
-        if center:
-            try:
-                child.HorizontalAlignment = HorizontalAlignment.Center
-            except Exception:
-                pass
-        holder.Child = child
-    return holder
+fixed = bd_ui.fixed   # lib/bd_ui.py
 
 
 def make_header(window):
@@ -1027,17 +1001,7 @@ def make_header(window):
 
 def chip(kind, text):
     bg, fg = CHIP[kind]
-    b = Border()
-    b.Background = brush(bg)
-    b.CornerRadius = CornerRadius(6)
-    b.Padding = Thickness(8, 1, 8, 2)
-    b.Margin = Thickness(0, 0, 6, 4)
-    t = TextBlock()
-    t.Text = text
-    t.FontSize = 11
-    t.Foreground = brush(fg)
-    b.Child = t
-    return b
+    return bd_ui.chip(text, bg, fg)
 
 
 def chips_panel(entry):
@@ -1523,7 +1487,7 @@ class RowUi(object):
             box.ToolTip = "Owned by " + entry["owner"]
         box.Click += RoutedEventHandler(self._changed_handler)
         entry["pin_box"] = box
-        return fixed(box, W_PIN)
+        return fixed(box, W_PIN, center=True)
 
     def _room_cell(self):
         row = self.row
@@ -1536,7 +1500,7 @@ class RowUi(object):
             box.ToolTip = "Room Bounding (a link type setting: all its placed copies)"
         box.Click += RoutedEventHandler(self._changed_handler)
         row["room_box"] = box if row["room"] is not None else None
-        return fixed(box, W_ROOM)
+        return fixed(box, W_ROOM, center=True)
 
     def _workset_cell(self):
         row = self.row

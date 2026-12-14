@@ -59,11 +59,9 @@ STATUS_COLORS = {
 HINT = (u"Click a check to select its elements in the model, or its arrow to see the list. "
         u"Ctrl+click adds to the current selection.")
 
-_bc = BrushConverter()
 
 
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 plural = bd.plural

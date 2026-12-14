@@ -94,13 +94,10 @@ def hex_to_rgb(hexstr):
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-def brush(hexstr):
-    r, g, b = hex_to_rgb(hexstr)
-    return SolidColorBrush(WColor.FromRgb(r, g, b))
+brush = bd.brush   # lib/bd_core.py
 
 
-def rgb_brush(rgb):
-    return SolidColorBrush(WColor.FromRgb(rgb[0], rgb[1], rgb[2]))
+rgb_brush = bd.brush   # lib/bd_core.py
 
 
 def pval(param):

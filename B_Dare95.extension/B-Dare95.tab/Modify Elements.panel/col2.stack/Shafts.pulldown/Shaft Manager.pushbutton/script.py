@@ -10,10 +10,11 @@ __________________________________________________
 How-to:
 
 -> If the project has no BD_Shaft Function parameter, you're offered to create it
--> Click on the button
+-> Click on the button (Revit waits while the window is open; close it to keep working)
 -> Edit levels, offsets or Shaft Function right in the table
--> Click a row to draw that shaft in the Section pane, between the levels around it
--> Click an ID to select and show that shaft in the model
+-> Click a row to select that shaft in Revit and draw it in the Section pane
+-> Turn on "Find in 3D" at the top to zoom to shafts in a 3D view; off, they're shown in a plan
+-> Click an ID to select the shaft and zoom to it; click the copy icon next to it to copy the ID
 -> Click x on a row to mark that shaft for deletion (its fields lock); click it again to keep the shaft
 -> Click Apply Changes to save everything; the window stays open
 -> The Section pane also shows the names of the rooms around the shaft on each floor
@@ -32,7 +33,8 @@ from System.Collections.Generic import List
 from Autodesk.Revit.DB import (
     FilteredElementCollector, ElementCategoryFilter,
     BuiltInCategory, BuiltInParameter,
-    ElementId, Transaction, Level, UnitFormatUtils, SpecTypeId, XYZ, UnitUtils
+    ElementId, Transaction, Level, UnitFormatUtils, SpecTypeId, XYZ, UnitUtils,
+    View3D, ViewPlan, ViewType
 )
 from Autodesk.Revit.UI import TaskDialog
 from pyrevit import script
@@ -55,6 +57,10 @@ import bd_shaft_param as shaft_param
 doc   = __revit__.ActiveUIDocument.Document
 uidoc = __revit__.ActiveUIDocument
 
+
+GLYPH_COPY = u"\uE8C8"
+GLYPH_DONE = u"\uE73E"
+
 # ─── THEME ─────────────────────────────────────────────────────────────────────
 BG      = "#161616"
 CARD    = "#262626"
@@ -67,10 +73,7 @@ ROW_A   = "#262626"   # even-indexed rows
 ROW_B   = "#252535"   # odd-indexed rows (zebra stripe)
 HDR_BG  = "#1A1A28"   # column header row background
 
-def _brush(hex_str):
-    h = hex_str.lstrip('#')
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    return Media.SolidColorBrush(Media.Color.FromRgb(r, g, b))
+_brush = bd.brush   # lib/bd_core.py
 
 SURFACE_BRUSH = _brush(SURFACE)
 MUTED_BRUSH   = _brush(MUTED)
@@ -88,7 +91,7 @@ TRANS_BRUSH   = Media.Brushes.Transparent
 # 11 slots total: controls at even indices (0, 2, 4, 6, 8, 10),
 # fixed-width gap spacers at odd indices (1, 3, 5, 7, 9).
 COL_SPECS = [
-    GridLength(68),                        # 0  – ID (read-only, fixed px)
+    GridLength(92),                        # 0  – ID + copy button (fixed px)
     GridLength(8),                         # 1  – gap
     GridLength(1.35, GridUnitType.Star),   # 2  – Base Constraint (ComboBox)
     GridLength(8),                         # 3  – gap
@@ -463,21 +466,40 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
     id_block.Padding           = Thickness(5, 0, 2, 0)
     id_block.Cursor            = WinInput.Cursors.Hand
     id_block.ToolTip           = (u"Element ID: {0}\n"
-                                  u"Click to navigate Revit to this shaft").format(id_str)
+                                  u"Click to select this shaft in Revit and zoom to it").format(id_str)
 
-    # Capture ElementId per-row with default-arg closure (IronPython 2.7 safe)
-    def _on_id_click(sender, e, eid=elem.Id):
-        try:
-            sel_ids = List[ElementId]()
-            sel_ids.Add(eid)
-            uidoc.Selection.SetElementIds(sel_ids)
-            uidoc.ShowElements(eid)
-        except Exception:
-            pass
+    copy_btn = Controls.Button()
+    copy_btn.Content             = GLYPH_COPY
+    copy_btn.FontFamily          = Media.FontFamily("Segoe MDL2 Assets")
+    copy_btn.FontSize            = 11
+    copy_btn.Width               = 22
+    copy_btn.Height              = 22
+    copy_btn.Padding             = Thickness(0)
+    copy_btn.Background          = TRANS_BRUSH
+    copy_btn.Foreground          = SUBTEXT_BRUSH
+    copy_btn.BorderThickness     = Thickness(0)
+    copy_btn.Cursor              = WinInput.Cursors.Hand
+    copy_btn.VerticalAlignment   = VerticalAlignment.Center
+    copy_btn.ToolTip             = u"Copy the shaft ID"
+    copy_btn.Focusable           = False
 
-    id_block.MouseLeftButtonDown += _on_id_click
-    Controls.Grid.SetColumn(id_block, 0)
-    grid.Children.Add(id_block)
+    def _copy_enter(s, e, b=copy_btn):
+        b.Foreground = TEXT_BRUSH
+
+    def _copy_leave(s, e, b=copy_btn):
+        if b.Content == GLYPH_COPY:
+            b.Foreground = SUBTEXT_BRUSH
+
+    copy_btn.MouseEnter += _copy_enter
+    copy_btn.MouseLeave += _copy_leave
+
+    id_cell = Controls.DockPanel()
+    id_cell.LastChildFill = True
+    Controls.DockPanel.SetDock(copy_btn, Controls.Dock.Right)
+    id_cell.Children.Add(copy_btn)
+    id_cell.Children.Add(id_block)
+    Controls.Grid.SetColumn(id_cell, 0)
+    grid.Children.Add(id_cell)
 
     # ── Col 2: Base Constraint (ComboBox) ──────────────────────────────────
     bc_border, bc_combo = _make_combo_in_border(level_options, bc_name)
@@ -544,6 +566,10 @@ def _make_data_row(elem, row_idx, level_options, levels_by_id):
 
     row_data = {
         'eid':          elem.Id,
+        'id_str':       id_str,
+        'id_block':     id_block,
+        'copy_btn':     copy_btn,
+        'dirty':        [False],      # edited in this window since the last Apply
         'bc_combo':     bc_combo,
         'bo_tb':        bo_tb,
         'tc_combo':     tc_combo,
@@ -876,13 +902,75 @@ class SectionPane(object):
         self.height_lbl.Text = u"Height {0:.2f} m".format((zt - zb) * FT_TO_M)
 
 
+# ─── FINDING A SHAFT IN A VIEW ──────────────────────────────────────────────────────
+# The zoom stays in the kind of view asked for: a 3D view when "Find in 3D" is
+# on, a plan, section or elevation when it is off. Revit's own ShowElements
+# may jump to any view, so the view is picked here and zoomed directly.
+
+FLAT_TYPES = (ViewType.FloorPlan, ViewType.CeilingPlan, ViewType.EngineeringPlan,
+              ViewType.AreaPlan, ViewType.Section, ViewType.Elevation, ViewType.Detail)
+ZOOM_MARGIN = 3.0   # feet around the shaft's box
+
+
+def _is_3d(view):
+    return isinstance(view, View3D) and not view.IsTemplate
+
+
+def _is_flat(view):
+    return (view is not None and not view.IsTemplate and view.ViewType in FLAT_TYPES)
+
+
+def _pick_view(ui, elem, want_3d):
+    """The view to find the shaft in: the active one if it is the right kind,
+    then an open view of the right kind, then one from the model."""
+    ok = _is_3d if want_3d else _is_flat
+    active = ui.ActiveView
+    if ok(active):
+        return active
+    for uv in ui.GetOpenUIViews():
+        v = doc.GetElement(uv.ViewId)
+        if ok(v):
+            return v
+    if want_3d:
+        views = [v for v in FilteredElementCollector(doc).OfClass(View3D) if _is_3d(v)]
+        views.sort(key=lambda v: (v.Name != u"{3D}", v.IsPerspective, v.Name))
+        return views[0] if views else None
+    # a floor plan of the shaft's base level first, then any floor plan
+    base = _get_param(elem, BuiltInParameter.WALL_BASE_CONSTRAINT, "Base Constraint")
+    base_id = base.AsElementId() if base is not None else None
+    plans = [v for v in FilteredElementCollector(doc).OfClass(ViewPlan)
+             if _is_flat(v) and v.ViewType == ViewType.FloorPlan]
+    for v in plans:
+        try:
+            if base_id is not None and v.GenLevel is not None and v.GenLevel.Id == base_id:
+                return v
+        except Exception:
+            pass
+    return plans[0] if plans else None
+
+
+def _zoom_to(ui, view, elem):
+    """Make *view* active and zoom it to the shaft."""
+    if ui.ActiveView.Id != view.Id:
+        ui.ActiveView = view
+    box = elem.get_BoundingBox(None)
+    if box is None:
+        ui.ShowElements(elem.Id)
+        return
+    m = XYZ(ZOOM_MARGIN, ZOOM_MARGIN, ZOOM_MARGIN)
+    for uv in ui.GetOpenUIViews():
+        if uv.ViewId == view.Id:
+            uv.ZoomAndCenterRectangle(box.Min - m, box.Max + m)
+            return
+
+
 # ─── BROWSER WINDOW ────────────────────────────────────────────────────────────
 
 def show_shaft_browser(shafts, levels):
     """
-    Open the modeless Shaft Opening Editor.
-    Uses Show() + Dispatcher.PushFrame() so Revit stays interactive
-    while the window is open.
+    Open the Shaft Opening Editor. The window is modal: the command keeps
+    running until it is closed, so every Revit call made from the window
+    (selecting, the Section pane, Apply) runs in a valid API context.
     """
     window     = bd.load_window(__file__)
     title_lbl  = window.FindName("TitleLabel")
@@ -891,9 +979,71 @@ def show_shaft_browser(shafts, levels):
     cancel_btn = window.FindName("CancelButton")
     save_btn   = window.FindName("SaveButton")
     rows_panel = window.FindName("RowsPanel")
+    find3d_tgl = window.FindName("Find3DToggle")
 
-    # Mutable state — no 'nonlocal' in IronPython 2.7
-    frame = [Threading.DispatcherFrame()]
+    # "Find in 3D" is remembered between runs
+    cfg = script.get_config()
+    find3d_tgl.IsChecked = bool(cfg.get_option("find_in_3d", False))
+
+    def on_find3d(s, e):
+        cfg.find_in_3d = bool(find3d_tgl.IsChecked)
+        try:
+            script.save_config()
+        except Exception:
+            pass
+        status_lbl.Text = (u"Clicking an ID now zooms to the shaft in a 3D view" if find3d_tgl.IsChecked
+                           else u"Clicking an ID now zooms to the shaft in a plan view")
+    find3d_tgl.Click += on_find3d
+
+    def api(job, done=None):
+        """Run job(uiapp) now (the window is modal, so Revit is in a valid API
+        context), then done(result). A failing job hands done() the exception."""
+        try:
+            result = job(__revit__)
+        except Exception as ex:
+            result = ex
+        if done is not None:
+            done(result)
+
+    def select_in_revit(eid, zoom=False):
+        """Select one shaft in Revit (and zoom to it)."""
+        def job(uiapp):
+            ui = uiapp.ActiveUIDocument
+            if ui is None or not ui.Document.Equals(doc):
+                return u"other"
+            if doc.GetElement(eid) is None:
+                return u"gone"
+            ids = List[ElementId]()
+            ids.Add(eid)
+            ui.Selection.SetElementIds(ids)
+            shown = None
+            if zoom:
+                want_3d = bool(find3d_tgl.IsChecked)
+                view = _pick_view(ui, doc.GetElement(eid), want_3d)
+                if view is None:
+                    return u"no3d" if want_3d else u"noflat"
+                _zoom_to(ui, view, doc.GetElement(eid))
+                shown = view.Name
+            try:
+                ui.RefreshActiveView()      # show the selection behind the window
+            except Exception:
+                pass
+            return (u"shown", shown) if shown else None
+
+        def done(result):
+            if result == u"other":
+                status_lbl.Text = u"Switch to {0} in Revit to select its shafts.".format(doc.Title)
+            elif result == u"gone":
+                status_lbl.Text = u"Shaft {0} is no longer in the model.".format(_eid_int(eid))
+            elif result == u"no3d":
+                status_lbl.Text = u"Shaft {0} is selected, but this model has no 3D view to show it in.".format(_eid_int(eid))
+            elif result == u"noflat":
+                status_lbl.Text = u"Shaft {0} is selected, but this model has no plan view to show it in.".format(_eid_int(eid))
+            elif isinstance(result, tuple):
+                status_lbl.Text = u"Shaft {0} shown in {1}".format(_eid_int(eid), result[1])
+            elif isinstance(result, Exception):
+                status_lbl.Text = u"Couldn't select the shaft: {0}".format(result)
+        api(job, done)
 
     # ── Level data structures ──────────────────────────────────────────────
     # "(Unconnected)" is the first option so it appears at the top of each
@@ -905,8 +1055,8 @@ def show_shaft_browser(shafts, levels):
     # ── Header labels ──────────────────────────────────────────────────────
     title_lbl.Text  = (u"Shaft Opening Editor  \u00b7  "
                        u"{0} shaft(s) found".format(len(shafts)))
-    status_lbl.Text = (u"Click a row to see its section  \u00b7  "
-                       u"Click an ID to select & navigate  \u00b7  "
+    status_lbl.Text = (u"Click a row to select the shaft in Revit  \u00b7  "
+                       u"Click an ID to zoom to it  \u00b7  "
                        u"Edit cells directly  \u00b7  "
                        u"\u2715 to mark or unmark for deletion  \u00b7  "
                        u"Apply Changes saves everything and keeps the window open")
@@ -938,26 +1088,64 @@ def show_shaft_browser(shafts, levels):
         else:
             rd['grid_ref'].Background = rd['row_bg']
 
-    def select_row(rd):
+    def select_row(rd, in_revit=False):
         prev = current['row']
         current['row'] = rd
         if prev is not None and prev is not rd:
             paint_row(prev)
         if rd is not None:
             paint_row(rd)
+            if in_revit and not rd['deleted'][0]:
+                select_in_revit(rd['eid'])
         section.show(rd)
 
+    copy_timer = {'t': None}
+
+    def copy_id(rd):
+        try:
+            System.Windows.Clipboard.SetText(rd['id_str'])
+        except Exception as ex:
+            status_lbl.Text = u"Couldn't copy the ID: {0}".format(ex)
+            return
+        status_lbl.Text = u"Copied shaft ID {0}".format(rd['id_str'])
+        btn = rd['copy_btn']
+        btn.Content = GLYPH_DONE
+        btn.Foreground = ACCENT_BRUSH
+        old = copy_timer['t']
+        if old is not None:
+            old.Stop()
+        timer = Threading.DispatcherTimer()
+        timer.Interval = System.TimeSpan.FromSeconds(1.2)
+
+        def back(s, e, b=btn, t=timer):
+            t.Stop()
+            b.Content = GLYPH_COPY
+            b.Foreground = SUBTEXT_BRUSH
+        timer.Tick += back
+        copy_timer['t'] = timer
+        timer.Start()
+
     def wire_row(rd):
-        # Clicking anywhere in the row shows its section; the ID click still
-        # selects and navigates in the model as before.
+        # Clicking anywhere in the row shows its section and selects the
+        # shaft in Revit; clicking the ID also zooms to it.
         def on_row_down(s, e, _rd=rd):
-            select_row(_rd)
+            select_row(_rd, in_revit=True)
+
+        def on_id_click(s, e, _rd=rd):
+            if not _rd['deleted'][0]:
+                select_in_revit(_rd['eid'], zoom=True)
+
+        def on_copy(s, e, _rd=rd):
+            copy_id(_rd)
 
         def on_edit(s, e, _rd=rd):
+            _rd['dirty'][0] = True
             if current['row'] is _rd:
                 section.draw()
 
         rd['grid_ref'].PreviewMouseLeftButtonDown += on_row_down
+        rd['id_block'].MouseLeftButtonUp += on_id_click
+        rd['copy_btn'].Click += on_copy
         rd['bc_combo'].SelectionChanged += on_edit
         rd['tc_combo'].SelectionChanged += on_edit
         rd['bo_tb'].TextChanged += on_edit
@@ -999,18 +1187,24 @@ def show_shaft_browser(shafts, levels):
         rd['to_tb'].Text = to_str
         rd['sf_tb'].Text = sf_val
         rd['search_key'] = u" ".join([str(_eid_int(elem.Id)), bc_name, tc_name, sf_val]).lower()
+        rd['dirty'][0] = False
 
     def update_title():
         title_lbl.Text = (u"Shaft Opening Editor  \u00b7  "
                           u"{0} shaft(s) found".format(len(all_row_data)))
 
     # ── Apply handler (keeps the window open) ──────────────────────────────
-    def on_save(s, e):
+    # Only rows edited in this window are written, so changes made in Revit
+    # while the window was open are not overwritten by stale table values.
+    def apply_job(uiapp):
         errors = []
+        changed = [rd for rd in all_row_data if rd['deleted'][0] or rd['dirty'][0]]
+        if not changed:
+            return errors, 0
         t = Transaction(doc, u"Edit Shaft Opening Properties")
         try:
             t.Start()
-            for rd in all_row_data:
+            for rd in changed:
                 elem = doc.GetElement(rd['eid'])
                 if elem is None:
                     continue
@@ -1029,7 +1223,23 @@ def show_shaft_browser(shafts, levels):
             except Exception:
                 pass
             errors.insert(0, u"Transaction failed: " + str(tx_ex)[:100])
+        if errors:
+            TaskDialog.Show(
+                u"Shaft Editor \u2014 Warnings",
+                u"Some changes could not be applied:\n\n"
+                + u"\n".join(errors[:20])
+            )
+        return errors, len(changed)
 
+    def apply_done(result):
+        save_btn.IsEnabled = True
+        if isinstance(result, Exception):
+            status_lbl.Text = u"Apply failed: {0}".format(result)
+            return
+        errors, n_changed = result
+        if not n_changed:
+            status_lbl.Text = u"Nothing to apply: no shaft was edited or marked for deletion."
+            return
         # Drop the rows of shafts that are gone; show the rest as saved
         removed = 0
         for rd in list(all_row_data):
@@ -1045,42 +1255,41 @@ def show_shaft_browser(shafts, levels):
                 continue
             if rd['deleted'][0]:        # deletion failed: keep the mark
                 continue
-            try:
-                refresh_row(rd, elem)
-            except Exception:
-                pass
+            if rd['dirty'][0]:
+                try:
+                    refresh_row(rd, elem)
+                except Exception:
+                    pass
         update_title()
         status_lbl.Text = u"Changes applied at {0}{1}".format(
             System.DateTime.Now.ToString(u"HH:mm"),
             (u"  \u00b7  {0} shaft(s) deleted".format(removed)) if removed else u"")
 
-        if errors:
-            TaskDialog.Show(
-                u"Shaft Editor \u2014 Warnings",
-                u"Some changes could not be applied:\n\n"
-                + u"\n".join(errors[:20])
-            )
+    def on_save(s, e):
+        save_btn.IsEnabled = False
+        status_lbl.Text = u"Applying\u2026"
+        api(apply_job, apply_done)
 
     # ── Close handler (unapplied edits are dropped) ────────────────────────
     def on_cancel(s, e):
-        frame[0].Continue = False
         window.Close()
 
-    # ── Window closing (X / Alt-F4) ────────────────────────────────────────
-    def on_closing(s, e):
-        frame[0].Continue = False
+    # ── Window closed (Close, X, Alt-F4) ───────────────────────────────────
+    def on_closed(s, e):
+        if copy_timer['t'] is not None:
+            copy_timer['t'].Stop()
 
     # ── Wire events ────────────────────────────────────────────────────────
     search_box.TextChanged += on_search_changed
     save_btn.Click         += on_save
     cancel_btn.Click       += on_cancel
-    window.Closing         += on_closing
+    window.Closed          += on_closed
 
-    # Non-blocking: Show() + PushFrame keeps the Revit main thread alive
-    # so the user can pan/zoom while editing.
+    # Modal: the command waits here until the window is closed, so the
+    # window's Revit calls never run outside Revit's API context.
+    window.Title = u"Shaft Opening Editor  -  {0}".format(doc.Title)
     enable_combo_search(window)
-    window.Show()
-    Threading.Dispatcher.PushFrame(frame[0])
+    bd.show_modal(window, __revit__)
 
 
 # ─── MAIN ──────────────────────────────────────────────────────────────────────
@@ -1098,4 +1307,5 @@ if not shaft_param.ensure(doc, u"Shaft Manager"):
     script.exit()
 
 levels = get_all_levels()
+
 show_shaft_browser(shafts, levels)

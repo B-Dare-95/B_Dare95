@@ -60,10 +60,7 @@ HINT    = "#A8A8A8"    # muted hint / status text
 ACCENT  = "#F1C21B"
 HOVER   = "#3D3D5C"    # row hover highlight in results window
 
-def _brush(hex_str):
-    h = hex_str.lstrip('#')
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    return Media.SolidColorBrush(Media.Color.FromRgb(r, g, b))
+_brush = bd.brush   # lib/bd_core.py
 
 SURFACE_BRUSH = _brush(SURFACE)
 MUTED_BRUSH   = _brush(MUTED)

@@ -61,6 +61,7 @@ from System.Windows.Interop import WindowInteropHelper
 from System.Windows.Media import BrushConverter
 from System.Windows.Threading import Dispatcher, DispatcherFrame
 import bd_core as bd
+import bd_ui
 
 doc = __revit__.ActiveUIDocument.Document  # noqa: F821
 TOOL = "Reload Links"
@@ -95,14 +96,9 @@ STATUS_COLOR = {
     "Invalid": C_BAD,
 }
 
-_BC = BrushConverter()
-_BRUSHES = {}
 
 
-def brush(hex_string):
-    if hex_string not in _BRUSHES:
-        _BRUSHES[hex_string] = _BC.ConvertFromString(hex_string)
-    return _BRUSHES[hex_string]
+brush = bd.brush   # lib/bd_core.py
 
 
 id_value = bd.eid_int
@@ -241,25 +237,10 @@ def reload_from(link, new_path, results):
 # Window layout: ui.xaml next to this script (shared colours and styles: lib/bd_theme.xaml)
 
 
-def text_block(text, size=12, color=C_TEXT, bold=False):
-    block = TextBlock()
-    block.Text = text
-    block.FontSize = size
-    block.Foreground = brush(color)
-    block.VerticalAlignment = VerticalAlignment.Center
-    block.TextTrimming = TextTrimming.CharacterEllipsis
-    if bold:
-        block.FontWeight = FontWeights.SemiBold
-    return block
+text_block = bd_ui.text   # lib/bd_ui.py
 
 
-def fixed(child, width):
-    holder = Border()
-    holder.Width = width
-    holder.Margin = Thickness(8, 0, 0, 0)
-    holder.VerticalAlignment = VerticalAlignment.Center
-    holder.Child = child
-    return holder
+fixed = bd_ui.fixed   # lib/bd_ui.py
 
 
 def make_header(window):

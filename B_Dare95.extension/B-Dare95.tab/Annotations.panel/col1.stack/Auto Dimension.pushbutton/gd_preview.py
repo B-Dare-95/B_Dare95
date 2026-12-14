@@ -260,16 +260,12 @@ def build(kind, on, separate=False):
 
 # ------------------------------------------------------------ WPF
 
-_brushes = {}
 
 
-def _brush(hexstr):
-    b = _brushes.get(hexstr)
-    if b is None:
-        from System.Windows.Media import BrushConverter
-        b = BrushConverter().ConvertFromString(hexstr)
-        _brushes[hexstr] = b
-    return b
+def _brush(value):
+    # lib/bd_core.py, imported here so the drawing data stays testable outside Revit
+    import bd_core
+    return bd_core.brush(value)
 
 
 def to_wpf(pic):

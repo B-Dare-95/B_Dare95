@@ -78,14 +78,9 @@ MODEL_VIEW_TYPES = [ViewType.FloorPlan, ViewType.CeilingPlan, ViewType.Engineeri
 CHEV_CLOSED, CHEV_OPEN = u"\u25B8", u"\u25BE"
 SEP = u"  \u00B7  "
 
-_bc = BrushConverter()
-_brushes = {}
 
 
-def br(hex_color):
-    if hex_color not in _brushes:
-        _brushes[hex_color] = _bc.ConvertFromString(hex_color)
-    return _brushes[hex_color]
+br = bd.brush   # lib/bd_core.py
 
 
 def tb(text, size=13, fg=TEXT, bold=False, margin=None, wrap=False):

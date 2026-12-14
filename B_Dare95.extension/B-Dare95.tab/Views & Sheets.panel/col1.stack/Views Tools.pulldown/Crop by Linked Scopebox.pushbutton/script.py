@@ -74,11 +74,9 @@ VIEW_GROUPS = [
 GROUP_BY_TYPE = dict(VIEW_GROUPS)
 GROUP_ORDER = [g for _, g in VIEW_GROUPS]
 
-_bc = BrushConverter()
 
 
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 SYMBOL_FONT = FontFamily("Segoe UI Symbol")

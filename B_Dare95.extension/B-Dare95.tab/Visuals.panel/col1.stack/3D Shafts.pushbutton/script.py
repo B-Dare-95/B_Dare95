@@ -65,6 +65,7 @@ from pyrevit.revit import events
 from pyrevit.framework import Convert, List, Color, SolidColorBrush
 from pyrevit.compat import get_elementid_value_func
 import bd_core as bd
+import bd_geom
 import bd_shaft_param as shaft_param
 
 # Only in 3D views: the overlay is drawn in 3D
@@ -172,12 +173,7 @@ def save_prefs(color_map, transparency):
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
-def to_brush(rgb):
-    return SolidColorBrush(
-        Color.FromRgb(
-            Convert.ToByte(rgb[0]), Convert.ToByte(rgb[1]), Convert.ToByte(rgb[2])
-        )
-    )
+to_brush = bd.brush   # lib/bd_core.py
 
 
 def dc3d_color(rgb, alpha):
@@ -294,33 +290,6 @@ def split_closed_curve(curve):
     return segments
 
 
-def chain_curves(curves):
-    """Order curves into one continuous end-to-end chain, reversing as needed."""
-    tol = 1e-6
-    ordered = [curves[0]]
-    remaining = list(curves[1:])
-
-    while remaining:
-        tail = ordered[-1].GetEndPoint(1)
-        found = False
-        for i, curve in enumerate(remaining):
-            if tail.DistanceTo(curve.GetEndPoint(0)) < tol:
-                ordered.append(remaining.pop(i))
-                found = True
-                break
-            if tail.DistanceTo(curve.GetEndPoint(1)) < tol:
-                ordered.append(curve.CreateReversed())
-                remaining.pop(i)
-                found = True
-                break
-        if not found:
-            gap = min(tail.DistanceTo(c.GetEndPoint(0)) for c in remaining)
-            raise Exception(
-                "Cannot form a continuous loop, gap of {:.6f} ft.".format(gap)
-            )
-    return ordered
-
-
 def build_solid(shaft):
     """Extrude the shaft boundary to its height. Returns a Solid or None."""
     curves = [c for c in shaft.BoundaryCurves if c is not None]
@@ -329,7 +298,7 @@ def build_solid(shaft):
 
     if len(curves) == 1:
         curves = split_closed_curve(curves[0])
-    curves = chain_curves(curves)
+    curves = bd_geom.chain_curves(curves)
 
     loop = DB.CurveLoop()
     for curve in curves:

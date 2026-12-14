@@ -88,10 +88,7 @@ C_DIM     = "#6F6F6F"
 eid_int = bd.eid_int
 
 
-def hex_brush(hex_str):
-    h = hex_str.lstrip('#')
-    return SolidColorBrush(
-        Color.FromRgb(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)))
+hex_brush = bd.brush   # lib/bd_core.py
 
 
 def type_name(elem_type):

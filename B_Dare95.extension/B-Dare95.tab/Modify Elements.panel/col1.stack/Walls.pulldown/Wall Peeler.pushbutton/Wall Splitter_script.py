@@ -188,8 +188,7 @@ MAX_H = 64
 CB_H  = 13
 
 
-def brush(color):
-    return SolidColorBrush(color)
+brush = bd.brush   # lib/bd_core.py
 
 
 def blend(base, tint, t=0.5):

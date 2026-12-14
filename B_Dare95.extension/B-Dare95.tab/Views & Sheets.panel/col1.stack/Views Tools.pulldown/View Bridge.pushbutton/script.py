@@ -29,7 +29,6 @@ from System.Windows.Controls import (Border, CheckBox, ColumnDefinition, ComboBo
                                      WrapPanel)
 from System.Windows.Controls.Primitives import ToggleButton
 from System.Windows.Input import Cursors
-from System.Windows.Media import BrushConverter
 from System.Windows import GridLength, GridUnitType
 
 from Autodesk.Revit.DB import (BasicFileInfo, BuiltInCategory, CheckoutStatus,
@@ -84,11 +83,7 @@ CHIP_COLORS = {None: ("#0E2A18", "#A7F0BA"), SAME: ("#3A2E06", "#FDDC69"),
 MSG_COLORS = {"error": ("#3A1416", "#FFB3B8"), "info": ("#262626", "#A8A8A8"),
               "ok": ("#0E2A18", "#A7F0BA")}
 
-_bc = BrushConverter()
-
-
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 def plural(n, word):

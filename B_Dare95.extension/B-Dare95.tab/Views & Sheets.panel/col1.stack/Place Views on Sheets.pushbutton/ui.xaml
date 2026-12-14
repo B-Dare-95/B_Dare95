@@ -236,7 +236,7 @@
             </Border>
 
             <TextBlock Grid.Row="3" x:Name="txtCanvasHint" Style="{StaticResource Sub}" FontSize="11" Margin="0,6,0,0"
-                       Text="Drag a view to pin it; the others spread around it. Arrow keys nudge the selected view 5 mm (Shift for 1 mm). Solid outline = pinned, dashed = auto arranged."/>
+                       Text="Drag a view to pin it; the others spread around it. Arrow keys nudge the selected view 5 mm (Shift for 1 mm). Solid outline = pinned, dashed = auto arranged, red = doesn&#39;t fit (hover it to see why)."/>
           </Grid>
         </Border>
 

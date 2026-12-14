@@ -49,6 +49,7 @@ from Autodesk.Revit.UI import TaskDialog
 from Autodesk.Revit.UI.Selection import ObjectType
 from Autodesk.Revit.Exceptions import OperationCanceledException
 import bd_core as bd
+import bd_geom
 
 doc = __revit__.ActiveUIDocument.Document
 uidoc = __revit__.ActiveUIDocument
@@ -1724,22 +1725,6 @@ def plan_polygon(curve_loop):
     return pts
 
 
-def point_in_polygon(point, polygon):
-    """Ray casting in plan."""
-    inside = False
-    count = len(polygon)
-    j = count - 1
-    for i in range(count):
-        a = polygon[i]
-        b = polygon[j]
-        if (a.Y > point.Y) != (b.Y > point.Y):
-            cross_x = a.X + (point.Y - a.Y) * (b.X - a.X) / (b.Y - a.Y)
-            if point.X < cross_x:
-                inside = not inside
-        j = i
-    return inside
-
-
 def stacked_runs(stairs):
     """True when two runs of one stair sit over each other in plan.
 
@@ -1769,7 +1754,7 @@ def stacked_runs(stairs):
             if i == j:
                 continue
             for sample in samples:
-                if point_in_polygon(sample, polygons[j]):
+                if bd_geom.point_in_polygon(sample.X, sample.Y, polygons[j]):
                     return True
     return False
 

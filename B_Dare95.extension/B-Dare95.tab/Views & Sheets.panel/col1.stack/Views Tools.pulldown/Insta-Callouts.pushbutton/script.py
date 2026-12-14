@@ -93,12 +93,9 @@ SEL_BG = "#2F2A18"
 SEL_BD = "#8A6F12"
 DIM_BG = "#1E1E1E"
 
-_BRUSHES = BrushConverter()
 
 
-def brush(hex_value):
-    """Return a SolidColorBrush for a hex string."""
-    return _BRUSHES.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 PLAN_VIEW_TYPES = (

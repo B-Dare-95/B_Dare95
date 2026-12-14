@@ -121,13 +121,9 @@ def scan_project():
 # =========================================================================
 #  Window  (layout: ui.xaml, colours and styles: lib/bd_theme.xaml)
 # =========================================================================
-_brushes = {}
 
 
-def brush(hexs):
-    if hexs not in _brushes:
-        _brushes[hexs] = SolidColorBrush(ColorConverter.ConvertFromString(hexs))
-    return _brushes[hexs]
+brush = bd.brush   # lib/bd_core.py
 
 
 def cv_line(cv, x1, y1, x2, y2, color, th=1.0, dash=None):

@@ -23,6 +23,7 @@ from System.Windows.Threading import Dispatcher, DispatcherFrame
 
 import gd_preview as gp
 import gd_settings as gs
+import bd_core as bd
 
 XAML = u"""
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -405,11 +406,9 @@ XAML = u"""
 </Window>
 """
 
-_BC = BrushConverter()
 
 
-def brush(hexstr):
-    return _BC.ConvertFromString(hexstr)
+brush = bd.brush   # lib/bd_core.py
 
 
 def _num(text, fallback):

@@ -48,11 +48,9 @@ SESSION_KEY = "ITEMS_ON_LEVELS_SESSION"
 NO_LEVEL_NAME = u"No Level / Unassigned"
 TOTALS_NAME = u"Totals by Category (all levels)"
 
-_bc = BrushConverter()
 
 
-def brush(hex_value):
-    return _bc.ConvertFromString(hex_value)
+brush = bd.brush   # lib/bd_core.py
 
 
 # --------------------------------------------------------------- helpers ---

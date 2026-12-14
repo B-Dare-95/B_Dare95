@@ -137,11 +137,7 @@ SETTINGS = load_settings()
 eid_value = bd.eid_int
 
 
-def brush(hex_string):
-    try:
-        return SolidColorBrush(ColorConverter.ConvertFromString(hex_string))
-    except Exception:
-        return SolidColorBrush(ColorConverter.ConvertFromString("#808080"))
+brush = bd.brush   # lib/bd_core.py
 
 
 def color_from_hex(hex_string):

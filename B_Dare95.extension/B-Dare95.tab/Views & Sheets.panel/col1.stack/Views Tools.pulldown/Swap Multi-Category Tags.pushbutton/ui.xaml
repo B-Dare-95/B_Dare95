@@ -1,0 +1,223 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Swap Multi-Category Tags" Width="900" Height="680" MinWidth="720" MinHeight="480"
+        WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
+  <Window.Resources>
+
+
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource MutedBrush}"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="16,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Accent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource BgBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="CaretBrush" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource MutedBrush}" BorderThickness="1" CornerRadius="6">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="6,0" VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Padding" Value="8,5"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceBrush}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource MutedBrush}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton Focusable="False" ClickMode="Press"
+                            IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource MutedBrush}" BorderThickness="1" CornerRadius="6">
+                      <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"
+                            Data="M0,0 L4,4 L8,0" Stroke="{StaticResource SubtextBrush}" StrokeThickness="1.5"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#8D8D8D"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter IsHitTestVisible="False" Margin="8,0,26,0" VerticalAlignment="Center"
+                                Content="{TemplateBinding SelectionBoxItem}"
+                                ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+              <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True"
+                     Focusable="False" PopupAnimation="Slide">
+                <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource MutedBrush}" BorderThickness="1" CornerRadius="6" Margin="0,2,0,0"
+                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="320">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Row" TargetType="Border">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="{StaticResource CardBrush}"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource CardBrush}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+      <Style x:Key="ColHead" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource SubtextBrush}"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid Margin="16,14,16,14">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <StackPanel Grid.Row="0" Margin="0,0,0,12">
+        <TextBlock Text="Swap Multi-Category Tags" Style="{StaticResource Title}"/>
+        <TextBlock Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,0"
+                   Text="Replaces Multi-Category tags with each element's own category tag. The new tags keep the same position, leader and orientation."/>
+      </StackPanel>
+
+      <DockPanel Grid.Row="1" Margin="0,0,0,10">
+        <TextBlock DockPanel.Dock="Left" Text="Look in" Foreground="{StaticResource SubtextBrush}" FontSize="12"
+                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Border DockPanel.Dock="Left" Background="{StaticResource CardBrush}" CornerRadius="6" Padding="2">
+          <StackPanel Orientation="Horizontal">
+            <ToggleButton x:Name="tglProject" Style="{StaticResource Seg}" Content="Whole project" Padding="12,0" Width="110"/>
+            <ToggleButton x:Name="tglView" Style="{StaticResource Seg}" Content="Active view" Padding="12,0" Width="100"/>
+          </StackPanel>
+        </Border>
+        <Grid DockPanel.Dock="Right" Width="240">
+          <TextBox x:Name="txtSearch"/>
+          <TextBlock x:Name="tbPlaceholder" Text="Search categories" Foreground="#8D8D8D" Margin="10,0,0,0"
+                     VerticalAlignment="Center" IsHitTestVisible="False"/>
+        </Grid>
+        <TextBlock/>
+      </DockPanel>
+
+      <Border Grid.Row="2" Padding="10,8,10,6" Background="{StaticResource CardBrush}" CornerRadius="6,6,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="30"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="150"/>
+            <ColumnDefinition Width="2*"/>
+          </Grid.ColumnDefinitions>
+          <CheckBox x:Name="chkAll" Grid.Column="0" VerticalAlignment="Center" ToolTip="Check all categories shown"/>
+          <TextBlock Grid.Column="1" Text="CATEGORY" Style="{StaticResource ColHead}"/>
+          <TextBlock Grid.Column="2" Text="MULTI-CATEGORY TAGS" Style="{StaticResource ColHead}"/>
+          <TextBlock Grid.Column="3" Text="REPLACE WITH" Style="{StaticResource ColHead}"/>
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="3" BorderBrush="{StaticResource CardBrush}" BorderThickness="1,0,1,1" CornerRadius="0,0,6,6">
+        <Grid>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="spRows"/>
+          </ScrollViewer>
+          <TextBlock x:Name="tbEmpty" Visibility="Collapsed" Foreground="{StaticResource SubtextBrush}" FontSize="12"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20"/>
+        </Grid>
+      </Border>
+
+      <TextBlock Grid.Row="4" Style="{StaticResource Sub}" FontSize="11" Margin="0,8,0,0"
+                 Text="Tags pointing at elements of several categories are split into one tag per category. Tags on elements in Revit links are included. Tags inside groups can't be swapped and are listed in the result."/>
+
+      <Border Grid.Row="5" x:Name="bdMsg" Visibility="Collapsed" CornerRadius="6" Padding="10,8" Margin="0,8,0,0">
+        <TextBlock x:Name="tbMsg" FontSize="12" TextWrapping="Wrap"/>
+      </Border>
+
+      <DockPanel Grid.Row="6" Margin="0,12,0,0">
+        <Button x:Name="btnReview" DockPanel.Dock="Right" Style="{StaticResource Accent}" Content="Review..." Margin="8,0,0,0"/>
+        <Button x:Name="btnClose" DockPanel.Dock="Right" Content="Close"/>
+        <TextBlock x:Name="tbSummary" Foreground="{StaticResource SubtextBrush}" FontSize="12" VerticalAlignment="Center"/>
+      </DockPanel>
+    </Grid>
+
+    <!-- review / result overlay -->
+    <Border x:Name="bdOverlay" Visibility="Collapsed" Background="#CC000000">
+      <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource MutedBrush}" BorderThickness="1"
+              CornerRadius="8" Margin="60,40" MaxWidth="640" Padding="18,16">
+        <DockPanel>
+          <TextBlock x:Name="tbOvTitle" DockPanel.Dock="Top" Style="{StaticResource Title}"/>
+          <TextBlock x:Name="tbOvSub" DockPanel.Dock="Top" Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,10"/>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button x:Name="btnOvGo" DockPanel.Dock="Right" Style="{StaticResource Accent}" Content="Replace tags" Margin="8,0,0,0"/>
+            <Button x:Name="btnOvClose" DockPanel.Dock="Right" Style="{StaticResource Accent}" Content="Close" Margin="8,0,0,0"/>
+            <Button x:Name="btnOvBack" DockPanel.Dock="Right" Content="Back"/>
+            <TextBlock x:Name="tbOvFoot" Foreground="{StaticResource SubtextBrush}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          </DockPanel>
+          <Border BorderBrush="{StaticResource SurfaceBrush}" BorderThickness="0,1,0,1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel x:Name="spOverlay" Margin="0,4,8,8"/>
+            </ScrollViewer>
+          </Border>
+        </DockPanel>
+      </Border>
+    </Border>
+  </Grid>
+</Window>

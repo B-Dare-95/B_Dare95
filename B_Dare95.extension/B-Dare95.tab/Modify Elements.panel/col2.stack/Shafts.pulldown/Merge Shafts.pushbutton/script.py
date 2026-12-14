@@ -33,6 +33,7 @@ from System.Windows.Threading import Dispatcher, DispatcherFrame
 
 from pyrevit import revit, DB, UI, script
 import bd_core as bd
+import bd_geom
 import bd_shaft_param as shaft_param
 
 doc = revit.doc
@@ -167,30 +168,6 @@ def get_loops(opening):
     return loops
 
 
-def chain_curves(curves):
-    """Order curves head-to-tail so they can feed a CurveLoop / CurveArray."""
-    if not curves:
-        return []
-    remaining = list(curves)
-    ordered = [remaining.pop(0)]
-    while remaining:
-        end = ordered[-1].GetEndPoint(1)
-        picked = None
-        for i, c in enumerate(remaining):
-            if c.GetEndPoint(0).DistanceTo(end) < CHAIN_TOL:
-                picked = remaining.pop(i)
-                break
-            if c.GetEndPoint(1).DistanceTo(end) < CHAIN_TOL:
-                remaining.pop(i)
-                picked = c.CreateReversed()
-                break
-        if picked is None:
-            # Not a single continuous loop - hand back what we have.
-            return ordered + remaining
-        ordered.append(picked)
-    return ordered
-
-
 def move_curves(curves, dz):
     tr = DB.Transform.CreateTranslation(DB.XYZ(0, 0, dz))
     return [c.CreateTransformed(tr) for c in curves]
@@ -207,7 +184,7 @@ def flatten_loops(loops):
 
 def to_curve_loop(curves):
     cl = DB.CurveLoop()
-    for c in chain_curves(curves):
+    for c in bd_geom.chain_curves(curves, CHAIN_TOL, on_gap="keep"):
         cl.Append(c)
     return cl
 
@@ -482,7 +459,7 @@ def add_loops_to_sketch(opening, loops):
         for lp in loops:
             dz = target_z - lp[0].GetEndPoint(0).Z
             curves = move_curves(lp, dz) if abs(dz) > 1e-9 else lp
-            for c in chain_curves(curves):
+            for c in bd_geom.chain_curves(curves, CHAIN_TOL, on_gap="keep"):
                 doc.Create.NewModelCurve(c, plane)
         t.Commit()
     except Exception:
@@ -536,7 +513,7 @@ def merge_group(g, do_union, do_delete, do_copy):
         t.Start()
 
         ca = DB.CurveArray()
-        for c in chain_curves(loops[0]):
+        for c in bd_geom.chain_curves(loops[0], CHAIN_TOL, on_gap="keep"):
             ca.Append(c)
         new_op = doc.Create.NewOpening(base_level, top_level, ca)
         if new_op is None:
