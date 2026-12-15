@@ -1,9 +1,0 @@
-<!-- Clash Detective: the whole UI is one WebView2 (web/index.html), added to WebHost from script.py.
-     Size = the small start window (Load Geometry). script.py grows it with the first model (SIZE_FULL, SIZE_MIN). -->
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Clash Detective" Width="720" Height="820" MinWidth="560" MinHeight="480"
-        WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}">
-    <Grid x:Name="WebHost" Background="{StaticResource BgBrush}"/>
-</Window>
