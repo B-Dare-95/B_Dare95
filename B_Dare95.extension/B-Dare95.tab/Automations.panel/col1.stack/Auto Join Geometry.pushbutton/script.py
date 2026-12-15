@@ -407,7 +407,11 @@ def _saved_scope():
 
 
 def _saved_pairs():
-    saved = cfg.get_option("pairs", None)
+    # pyRevit's get_option raises when the default is None and nothing is saved
+    # yet (first run on a machine), so a marker stands for "never saved".
+    saved = cfg.get_option("pairs", "never saved")
+    if saved == "never saved":
+        saved = None
     out = set()
     for r in range(N):
         for c in range(r + 1):

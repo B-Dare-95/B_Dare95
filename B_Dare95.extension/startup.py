@@ -864,6 +864,13 @@ try:
 except Exception as err:
     logger.debug('view frame: startup failed: %s', err)
 
+# --- Web panes: docked web pages (lib/bd_web_pane.py, list in PANES; new panes only while Revit starts) ---
+try:
+    import bd_web_pane
+    bd_web_pane.register_all(__revit__)  # noqa: F821 - injected by pyRevit
+except Exception as err:
+    logger.debug('web panes: startup failed: %s', err)
+
 # --- Native-tab panels: move B-Dare95 panels into Revit's own tabs ---
 try:
     _b95_panel_mover(__revit__)          # noqa: F821 - injected by pyRevit
