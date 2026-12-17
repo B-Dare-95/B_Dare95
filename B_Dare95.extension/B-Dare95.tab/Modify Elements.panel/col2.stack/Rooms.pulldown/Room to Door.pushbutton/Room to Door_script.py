@@ -8,6 +8,8 @@ __________________________________________________
 How-to:
 
 -> Click on the button
+-> If the banner at the top says Room Calculation Point is off in some door families,
+   click Turn on in all door families first: From / To then follow each family's arrow
 -> Choose From Room or To Room
 -> Pick a room parameter, or several in Combine mode
 -> Pick the door parameter to fill
@@ -30,6 +32,7 @@ from System.Windows import Window, MessageBox, MessageBoxButton, MessageBoxResul
 from System.Windows.Controls import ListBoxItem
 from collections import defaultdict
 import bd_core as bd
+from pyrevit import forms
 
 app   = __revit__.Application
 doc   = __revit__.ActiveUIDocument.Document
@@ -111,6 +114,107 @@ def get_last_phase():
 
 
 # ──────────────────────────────────────────────
+# Room Calculation Point in door families
+# ──────────────────────────────────────────────
+
+class KeepProjectValues(IFamilyLoadOptions):
+    """Reload over the family in the project: types keep their values,
+    shared nested families stay as they are."""
+
+    def OnFamilyFound(self, familyInUse, overwriteParameterValues):
+        overwriteParameterValues.Value = False
+        return True
+
+    def OnSharedFamilyFound(self, sharedFamily, familyInUse, source, overwriteParameterValues):
+        source.Value = FamilySource.Project
+        overwriteParameterValues.Value = False
+        return True
+
+
+def calc_point_off_families():
+    """[(family, door count)] for the door families placed in the project
+    whose doors have Room Calculation Point off."""
+    found = {}
+    for door in (FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Doors)
+                 .WhereElementIsNotElementType()):
+        if not isinstance(door, FamilyInstance):
+            continue
+        try:
+            if door.HasSpatialElementFromToCalculationPoints:
+                continue
+            fam = door.Symbol.Family
+        except Exception:
+            continue
+        key = bd.eid_int(fam.Id)
+        if key not in found:
+            found[key] = [fam, 0]
+        found[key][1] += 1
+    return sorted([tuple(v) for v in found.values()], key=lambda v: bd.element_name(v[0]).lower())
+
+
+def turn_on_calc_point(fam):
+    """Turn Room Calculation Point on in one family and load it back."""
+    if fam.IsInPlace or not fam.IsEditable:
+        raise ValueError(u"in-place or can't be edited")
+    if doc.IsWorkshared and WorksharingUtils.GetCheckoutStatus(doc, fam.Id) == \
+            CheckoutStatus.OwnedByOtherUser:
+        raise ValueError(u"another user is editing it")
+    famdoc = doc.EditFamily(fam)
+    try:
+        bip = getattr(BuiltInParameter, "ROOM_CALCULATION_POINT", None)
+        p = famdoc.OwnerFamily.get_Parameter(bip) if bip is not None else None
+        if p is None:
+            p = famdoc.OwnerFamily.LookupParameter(u"Room Calculation Point")
+        if p is None or p.IsReadOnly:
+            raise ValueError(u"it has no Room Calculation Point setting")
+        t = Transaction(famdoc, u"Room Calculation Point on")
+        t.Start()
+        try:
+            p.Set(1)
+            t.Commit()
+        except Exception:
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
+            raise
+        if famdoc.LoadFamily(doc, KeepProjectValues()) is None:
+            raise ValueError(u"Revit didn't load it back")
+    finally:
+        famdoc.Close(False)
+
+
+def turn_on_all(families):
+    """Turn it on in every family, one Undo step. Returns (done names,
+    [(name, reason)] failed), or None when the progress bar was cancelled
+    (nothing is kept then)."""
+    done, failed = [], []
+    tg = TransactionGroup(doc, u"Room to Door - Room Calculation Point on")
+    tg.Start()
+    try:
+        with forms.ProgressBar(title=u"Turning on Room Calculation Point ({value} of {max_value})",
+                               cancellable=True) as pb:
+            for n, (fam, count) in enumerate(families, 1):
+                if pb.cancelled:
+                    tg.RollBack()
+                    return None
+                pb.update_progress(n, len(families))
+                name = bd.element_name(fam)
+                try:
+                    turn_on_calc_point(fam)
+                    done.append(name)
+                except Exception as ex:
+                    failed.append((name, u"{0}".format(ex)))
+        if done:
+            tg.Assimilate()
+        else:
+            tg.RollBack()
+    except Exception:
+        if tg.HasStarted() and not tg.HasEnded():
+            tg.RollBack()
+        raise
+    return done, failed
+
+
+# ──────────────────────────────────────────────
 # XAML
 # ──────────────────────────────────────────────
 
@@ -150,6 +254,68 @@ tb_status    = window.FindName("tbStatus")
 btn_run      = window.FindName("btnRun")
 btn_cancel   = window.FindName("btnCancel")
 tb_room_note = window.FindName("tbRoomSideNote")
+
+bd_calc      = window.FindName("bdCalc")
+tb_calc_head = window.FindName("tbCalcHead")
+tb_calc_text = window.FindName("tbCalcText")
+btn_calc_on  = window.FindName("btnCalcOn")
+
+# ──────────────────────────────────────────────
+# Room Calculation Point banner
+# ──────────────────────────────────────────────
+
+calc_state = {"off": []}
+
+
+def refresh_calc_banner():
+    off = calc_point_off_families()
+    calc_state["off"] = off
+    if not off:
+        bd_calc.Background = bd.brush("#0E2A18")
+        tb_calc_head.Foreground = bd.brush("#A7F0BA")
+        tb_calc_head.Text = u"Room Calculation Point is on in every door family placed in the project."
+        tb_calc_text.Text = u"From Room / To Room follow each family's arrow."
+        btn_calc_on.Visibility = System.Windows.Visibility.Collapsed
+        return
+    n_doors = sum(c for _, c in off)
+    bd_calc.Background = bd.brush("#3A2E06")
+    tb_calc_head.Foreground = bd.brush("#FDDC69")
+    tb_calc_head.Text = u"Room Calculation Point is off in {0} ({1}).".format(
+        bd.plural(len(off), u"door family", u"door families"), bd.plural(n_doors, u"door"))
+    tb_calc_text.Text = (u"Their From Room / To Room may be the wrong way round, so the values "
+                         u"copied to them may come from the wrong room. Turn it on first.")
+    tb_calc_text.ToolTip = u"\n".join(u"{0}  ({1})".format(bd.element_name(f), bd.plural(c, u"door"))
+                                       for f, c in off)
+    btn_calc_on.Visibility = System.Windows.Visibility.Visible
+
+
+def on_calc_on(sender, e):
+    off = calc_state["off"]
+    if not off:
+        return
+    try:
+        result = turn_on_all(off)
+    except Exception as ex:
+        bd.alert(u"Nothing was changed.", u"Room to Door",
+                 heading=u"Turning on Room Calculation Point failed", details=u"{0}".format(ex))
+        refresh_calc_banner()
+        return
+    if result is None:
+        tb_status.Text = u"Stopped: nothing was changed."
+        return
+    done, failed = result
+    refresh_calc_banner()
+    tb_status.Text = u"Room Calculation Point turned on in {0}{1}. One Undo step.".format(
+        bd.plural(len(done), u"door family", u"door families"),
+        u" ({0} couldn't be changed)".format(len(failed)) if failed else u"")
+    if failed:
+        bd.alert(u"Room Calculation Point couldn't be turned on in {0}.".format(
+                     bd.plural(len(failed), u"family", u"families")),
+                 u"Room to Door", details=u"\n".join(u"{0}: {1}".format(n, r) for n, r in failed))
+
+
+btn_calc_on.Click += on_calc_on
+refresh_calc_banner()
 
 # ──────────────────────────────────────────────
 # Parameter lists
