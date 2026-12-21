@@ -13,14 +13,15 @@ How-to:
 -> The units switch to the opposite system (Metric <-> Imperial)
 -> The button icon shows the current system
 -> Click again to switch back
+-> Works in Revit 2021 and later (newer unit API) and in older versions (classic unit API)
 __________________________________________________
 Author: Mohamed Bedair"""
 
 
 import os
 
-from Autodesk.Revit.DB import (RoundingMethod, SpecTypeId, Transaction,
-                               UnitSystem, UnitTypeId, UnitUtils, Units)
+from Autodesk.Revit.DB import (FormatOptions, RoundingMethod, Transaction,
+                               UnitSystem, UnitUtils, Units)
 from pyrevit import script
 from pyrevit.script import toggle_icon
 import bd_core as bd
@@ -90,6 +91,64 @@ IMPERIAL_LENGTH_UNITS = ("Feet",
                          "FractionalInches",
                          "UsSurveyFeet")
 
+# ---------------------------------------------------------------------------
+# OLDER REVIT VERSIONS
+# ---------------------------------------------------------------------------
+# Units are read and set with ForgeTypeIds (SpecTypeId / UnitTypeId) from
+# Revit 2021 on. Before that, the classic UnitType / DisplayUnitType enums are
+# the only way. Some ForgeTypeId helpers came later than 2021 (for example
+# UnitUtils.IsMeasurableSpec, Revit 2022), so every helper is looked up and
+# only used when this Revit has it. Features are detected, not version numbers.
+
+try:
+    from Autodesk.Revit.DB import SpecTypeId, UnitTypeId
+except ImportError:
+    SpecTypeId = UnitTypeId = None
+
+USE_FORGE = SpecTypeId is not None and hasattr(FormatOptions, "GetUnitTypeId")
+
+if not USE_FORGE:
+    from Autodesk.Revit.DB import DisplayUnitType, UnitType
+
+# The same office overrides in the classic enum names (Revit 2020 and older).
+# Specs with no classic equivalent (Distance, Rotation Angle...) are left out.
+LEGACY_OVERRIDES = {
+    "UT_Length":      {"metric": ("DUT_MILLIMETERS", 1.0),
+                       "imperial": ("DUT_FEET_FRACTIONAL_INCHES", None)},
+    "UT_Area":        {"metric": ("DUT_SQUARE_METERS", 0.01),
+                       "imperial": ("DUT_SQUARE_FEET", None)},
+    "UT_Volume":      {"metric": ("DUT_CUBIC_METERS", 0.01),
+                       "imperial": ("DUT_CUBIC_FEET", None)},
+    "UT_Angle":       {"metric": ("DUT_DECIMAL_DEGREES", 0.01),
+                       "imperial": ("DUT_DECIMAL_DEGREES", 0.01)},
+    "UT_Slope":       {"metric": ("DUT_SLOPE_DEGREES", 0.01),
+                       "imperial": ("DUT_RISE_OVER_FOOT", None)},
+    "UT_MassDensity": {"metric": ("DUT_KILOGRAMS_PER_CUBIC_METER", 0.01),
+                       "imperial": ("DUT_POUNDS_MASS_PER_CUBIC_FOOT", None)},
+    "UT_Currency":    {"metric": ("DUT_CURRENCY", 0.01),
+                       "imperial": ("DUT_CURRENCY", 0.01)},
+}
+
+LEGACY_IMPERIAL_LENGTH_UNITS = ("DUT_DECIMAL_FEET",
+                                "DUT_FEET_FRACTIONAL_INCHES",
+                                "DUT_DECIMAL_INCHES",
+                                "DUT_FRACTIONAL_INCHES")
+
+
+def spec_is_measurable(spec):
+    """UnitUtils.IsMeasurableSpec (Revit 2022+). Without it, every spec is
+    tried and Revit's own refusal is reported as a skipped override."""
+    check = getattr(UnitUtils, "IsMeasurableSpec", None)
+    return True if check is None else check(spec)
+
+
+def unit_is_valid(spec, unit):
+    """UnitUtils.IsValidUnit when this Revit has it, otherwise assume yes:
+    SetUnitTypeId still rejects a wrong unit and that is reported."""
+    check = getattr(UnitUtils, "IsValidUnit", None)
+    return True if check is None else check(spec, unit)
+
+
 # Which system the "on" icon represents. Flip to False if you want on.png to
 # mean Imperial instead.
 ICON_ON_MEANS_METRIC = True
@@ -110,6 +169,9 @@ def get_current_system(document):
     ForgeTypeId instances are compared by their .TypeId string rather than by
     the == operator, which is the reliable route under IronPython.
     """
+    if not USE_FORGE:
+        return get_current_system_legacy(document)
+
     fmt = document.GetUnits().GetFormatOptions(SpecTypeId.Length)
     current_id = fmt.GetUnitTypeId().TypeId
 
@@ -118,6 +180,16 @@ def get_current_system(document):
         if unit is not None and unit.TypeId == current_id:
             return UnitSystem.Imperial
 
+    return UnitSystem.Metric
+
+
+def get_current_system_legacy(document):
+    """get_current_system for Revit 2020 and older (DisplayUnitType enum)."""
+    current = document.GetUnits().GetFormatOptions(UnitType.UT_Length).DisplayUnits
+    for unit_name in LEGACY_IMPERIAL_LENGTH_UNITS:
+        unit = resolve(DisplayUnitType, unit_name)
+        if unit is not None and unit == current:
+            return UnitSystem.Imperial
     return UnitSystem.Metric
 
 
@@ -140,6 +212,10 @@ def build_units(target_system, current_units, skipped):
             skipped.append("{0}: could not keep project setting - {1}"
                            .format(prop, e))
 
+    if not USE_FORGE:
+        apply_legacy_overrides(units, key, skipped)
+        return units
+
     for spec_name in sorted(OVERRIDES.keys()):
         unit_name, accuracy = OVERRIDES[spec_name][key]
 
@@ -149,7 +225,7 @@ def build_units(target_system, current_units, skipped):
                            "version".format(spec_name))
             continue
 
-        if not UnitUtils.IsMeasurableSpec(spec):
+        if not spec_is_measurable(spec):
             skipped.append("{0}: not a measurable spec in this Revit "
                            "version".format(spec_name))
             continue
@@ -160,7 +236,7 @@ def build_units(target_system, current_units, skipped):
                            "version".format(spec_name, unit_name))
             continue
 
-        if not UnitUtils.IsValidUnit(spec, unit):
+        if not unit_is_valid(spec, unit):
             skipped.append("{0}: {1} is not a valid unit for this spec"
                            .format(spec_name, unit_name))
             continue
@@ -178,6 +254,41 @@ def build_units(target_system, current_units, skipped):
                            .format(spec_name, e))
 
     return units
+
+
+def apply_legacy_overrides(units, key, skipped):
+    """The office overrides for Revit 2020 and older (UnitType /
+    DisplayUnitType enums). Same reporting as the ForgeTypeId route."""
+    for type_name in sorted(LEGACY_OVERRIDES.keys()):
+        unit_name, accuracy = LEGACY_OVERRIDES[type_name][key]
+
+        unit_type = resolve(UnitType, type_name)
+        if unit_type is None:
+            skipped.append("{0}: UnitType.{0} does not exist in this Revit "
+                           "version".format(type_name))
+            continue
+
+        unit = resolve(DisplayUnitType, unit_name)
+        if unit is None:
+            skipped.append("{0}: DisplayUnitType.{1} does not exist in this "
+                           "Revit version".format(type_name, unit_name))
+            continue
+
+        try:
+            if not UnitUtils.IsValidDisplayUnit(unit_type, unit):
+                skipped.append("{0}: {1} is not a valid unit for this type"
+                               .format(type_name, unit_name))
+                continue
+            fmt = units.GetFormatOptions(unit_type)
+            fmt.UseDefault = False
+            fmt.DisplayUnits = unit
+            if accuracy is not None:
+                fmt.Accuracy = accuracy
+            fmt.RoundingMethod = RoundingMethod.Nearest
+            units.SetFormatOptions(unit_type, fmt)
+        except Exception as e:
+            skipped.append("{0}: override rejected by Revit - {1}"
+                           .format(type_name, e))
 
 
 # ---------------------------------------------------------------------------

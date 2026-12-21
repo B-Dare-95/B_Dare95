@@ -1,0 +1,90 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Add guards from the project"
+        Width="520" Height="560" MinWidth="420" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI" FontSize="12"
+        ResizeMode="CanResize" ShowInTaskbar="False">
+
+  <Window.Resources>
+
+    <Style TargetType="ListBox">
+      <Setter Property="Background" Value="{StaticResource CardBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource SurfaceBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontFamily" Value="Segoe UI"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Padding" Value="10,5,10,5"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent"
+                    BorderThickness="3,0,0,0" Padding="{TemplateBinding Padding}">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceBrush}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+  </Window.Resources>
+
+  <Grid Margin="20,16,20,16">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0" Margin="0,0,0,12">
+      <TextBlock Text="Add guards from the project" Style="{StaticResource Title}"/>
+      <TextBlock Text="Click the family types to add. Their outline is read and saved to My Guards."
+                 Style="{StaticResource Sub}" FontSize="11" Margin="0,4,0,0"/>
+    </StackPanel>
+
+    <Grid Grid.Row="1" Margin="0,0,0,6">
+      <TextBox x:Name="TxtSearch"/>
+      <TextBlock x:Name="TxtSearchHint" Text="Search family or type..."
+                 Style="{StaticResource Hint}"/>
+    </Grid>
+
+    <ListBox x:Name="LstPick" Grid.Row="2" SelectionMode="Multiple"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+
+    <CheckBox x:Name="ChkAllCats" Grid.Row="3" Margin="0,8,0,0"
+              Content="Show all categories"/>
+
+    <Grid Grid.Row="4" Margin="0,16,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="10"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock x:Name="TxtCount" Grid.Column="0" Text="" VerticalAlignment="Center"
+                 Style="{StaticResource Sub}"/>
+      <Button x:Name="BtnAdd" Grid.Column="1" Content="Add to My Guards"
+              Style="{StaticResource AccentBtn}" MinWidth="150" Height="36" IsEnabled="False"/>
+      <Button x:Name="BtnCancel" Grid.Column="3" Content="Cancel"
+              Style="{StaticResource GhostBtn}" MinWidth="100" Height="36"/>
+    </Grid>
+  </Grid>
+</Window>
