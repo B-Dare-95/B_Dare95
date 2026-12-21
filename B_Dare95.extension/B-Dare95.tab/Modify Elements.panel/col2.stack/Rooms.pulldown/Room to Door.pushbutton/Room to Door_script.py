@@ -3,7 +3,7 @@ __doc__ = """__________________________________________________
 Description:
 
 Copies a value from each door's room (From Room or To Room) into a door parameter, for every door in the model.
-You can combine several room parameters with a separator, and add A, B, C or 1, 2, 3 when several doors share the same room.
+You can combine several room parameters with a separator, and add a designator (A, B, C / a, b, c / 1, 2, 3) when several doors share the same room.
 __________________________________________________
 How-to:
 
@@ -13,7 +13,8 @@ How-to:
 -> Choose From Room or To Room
 -> Pick a room parameter, or several in Combine mode
 -> Pick the door parameter to fill
--> Check Add Designator for doors that share a room, if needed
+-> Check Add Designator for doors that share a room, if needed,
+   and pick Letters (upper or lower case) or Numbers
 -> Click Run Transfer and check the status line
 __________________________________________________
 Author: Mohamed Bedair"""
@@ -101,11 +102,13 @@ def get_element_id_int(element):
     return bd.eid_int(element.Id)
 
 
-def to_alpha_designator(rank):
-    """0→A, 1→B, …, 25→Z, 26→AA, 27→AB, …"""
+def to_alpha_designator(rank, lower=False):
+    """0→A, 1→B, …, 25→Z, 26→AA, 27→AB, … (a, b, c … when lower)"""
     if rank < 26:
-        return chr(ord('A') + rank)
-    return chr(ord('A') + rank // 26 - 1) + chr(ord('A') + rank % 26)
+        letters = chr(ord('A') + rank)
+    else:
+        letters = chr(ord('A') + rank // 26 - 1) + chr(ord('A') + rank % 26)
+    return letters.lower() if lower else letters
 
 
 def get_last_phase():
@@ -248,6 +251,10 @@ chk_designator  = window.FindName("chkDesignator")
 pnl_des_opts    = window.FindName("pnlDesignatorOpts")
 rb_des_alpha    = window.FindName("rbDesAlpha")
 rb_des_num      = window.FindName("rbDesNum")
+rb_des_upper    = window.FindName("rbDesUpper")
+rb_des_lower    = window.FindName("rbDesLower")
+pnl_des_case    = window.FindName("pnlDesCase")
+bd_des_note     = window.FindName("bdDesNote")
 tb_des_sep      = window.FindName("tbDesSep")
 
 tb_status    = window.FindName("tbStatus")
@@ -382,13 +389,22 @@ rb_combine.Checked += on_mode_changed
 # ──────────────────────────────────────────────
 
 def on_designator_toggle(sender, e):
-    if chk_designator.IsChecked == True:
-        pnl_des_opts.Visibility = System.Windows.Visibility.Visible
-    else:
-        pnl_des_opts.Visibility = System.Windows.Visibility.Collapsed
+    shown = (System.Windows.Visibility.Visible if chk_designator.IsChecked == True
+             else System.Windows.Visibility.Collapsed)
+    pnl_des_opts.Visibility = shown
+    bd_des_note.Visibility = shown
 
 chk_designator.Checked   += on_designator_toggle
 chk_designator.Unchecked += on_designator_toggle
+
+
+def on_designator_type(sender, e):
+    # Upper / lower case only applies to letters
+    pnl_des_case.Visibility = (System.Windows.Visibility.Visible if rb_des_alpha.IsChecked == True
+                               else System.Windows.Visibility.Collapsed)
+
+rb_des_alpha.Checked += on_designator_type
+rb_des_num.Checked   += on_designator_type
 
 # ──────────────────────────────────────────────
 # Combine order controls
@@ -466,6 +482,7 @@ def on_run(sender, e):
 
     # ── Designator settings ──
     is_alpha  = (rb_des_alpha.IsChecked == True)
+    is_lower  = is_alpha and (rb_des_lower.IsChecked == True)
     des_sep   = tb_des_sep.Text if use_designator else ""
 
     # ── Collect all doors ──
@@ -530,7 +547,7 @@ def on_run(sender, e):
             grp_indices.sort(key=lambda i: get_element_id_int(records[i][0]))
             for rank, idx in enumerate(grp_indices):
                 designator_map[idx] = (
-                    to_alpha_designator(rank) if is_alpha else str(rank + 1)
+                    to_alpha_designator(rank, is_lower) if is_alpha else str(rank + 1)
                 )
 
     # ── Pass 3: write to Revit in a single transaction ──

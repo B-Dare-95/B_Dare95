@@ -344,6 +344,10 @@
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
         <!-- Checkbox -->
         <CheckBox x:Name="chkDesignator" Grid.Column="0"
@@ -359,27 +363,43 @@
                      Margin="0,0,10,0" FontSize="12"/>
           <Border Background="{StaticResource SurfaceBrush}" CornerRadius="9" Padding="3">
             <StackPanel Orientation="Horizontal">
-              <RadioButton x:Name="rbDesAlpha" Content="A, B, C" IsChecked="True"
+              <RadioButton x:Name="rbDesAlpha" Content="Letters" IsChecked="True"
                            Style="{StaticResource ModeBtn}" GroupName="DesType"/>
-              <RadioButton x:Name="rbDesNum"   Content="1, 2, 3"
+              <RadioButton x:Name="rbDesNum"   Content="Numbers"
                            Style="{StaticResource ModeBtn}" GroupName="DesType" Margin="2,0,0,0"/>
             </StackPanel>
           </Border>
 
+          <!-- Upper / lower case, only for letters -->
+          <StackPanel x:Name="pnlDesCase" Orientation="Horizontal">
+            <TextBlock Text="Case:" Foreground="{StaticResource SubtextBrush}" VerticalAlignment="Center"
+                       Margin="20,0,10,0" FontSize="12"/>
+            <Border Background="{StaticResource SurfaceBrush}" CornerRadius="9" Padding="3">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="rbDesUpper" Content="A, B, C" IsChecked="True"
+                             Style="{StaticResource ModeBtn}" GroupName="DesCase"/>
+                <RadioButton x:Name="rbDesLower" Content="a, b, c"
+                             Style="{StaticResource ModeBtn}" GroupName="DesCase" Margin="2,0,0,0"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
           <TextBlock Text="Separator:" Foreground="{StaticResource SubtextBrush}" VerticalAlignment="Center"
                      Margin="20,0,10,0" FontSize="12"/>
           <TextBox x:Name="tbDesSep" Width="55" Text="-" TextAlignment="Center"/>
-
-          <Border Background="{StaticResource SurfaceBrush}" CornerRadius="6" Padding="10,4" Margin="20,0,0,0">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="&#x2139;" Foreground="{StaticResource AccentBrush}" FontSize="13"
-                         VerticalAlignment="Center" Margin="0,0,6,0"/>
-              <TextBlock Foreground="{StaticResource SubtextBrush}" FontSize="11" VerticalAlignment="Center"
-                         Text="Designator resets per level — same room numbers on different levels are treated independently"/>
-            </StackPanel>
-          </Border>
-
         </StackPanel>
+
+        <!-- Note under the options -->
+        <Border x:Name="bdDesNote" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed"
+                Background="{StaticResource SurfaceBrush}" CornerRadius="6" Padding="10,4" Margin="0,10,0,0">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#x2139;" Foreground="{StaticResource AccentBrush}" FontSize="13"
+                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBlock Foreground="{StaticResource SubtextBrush}" FontSize="11" VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       Text="Designator resets per level — same room numbers on different levels are treated independently"/>
+          </StackPanel>
+        </Border>
       </Grid>
     </Border>
 
