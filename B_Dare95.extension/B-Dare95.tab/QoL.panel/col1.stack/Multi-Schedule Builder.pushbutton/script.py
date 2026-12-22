@@ -2,19 +2,22 @@
 __doc__ = """__________________________________________________
 Description:
 
-Builds Revit schedules for several categories in one window. Check the categories, and for each one pick its fields and their order, filter rules, sorting and grouping, itemizing and totals, then create all the schedules at once.
-The preview shows the real schedule Revit will make. Elements in linked models can be included per category, and each category's setup is remembered for next time.
+Builds Revit schedules for several categories in one window. Pick a category, set up its fields and their order, filter rules, sorting and grouping, itemizing and totals, and save it. Every saved schedule is kept in the list on the right for next time, and all the checked ones are created at once.
+The preview shows the real schedule Revit will make. Elements in linked models can be included per schedule.
 __________________________________________________
 How-to:
 
 -> Click on the button
--> Check the categories you want schedules for; click a name to set it up
+-> Click a category on the left to set up a new schedule for it
+-> The list has every category Revit can schedule; check "Only categories in this
+   model" under it to hide the ones with no elements
 -> Fields: add, remove and order the columns; the sum button adds totals to a number column
--> Filter: keep only the elements that pass your rules
+-> "Fields from" switches to related fields, like the From Room and To Room of doors
+-> Filter: keep only the elements that pass your rules on the scheduled fields
 -> Sorting / grouping: sort levels with headers, footers and blank lines, itemize on or off, grand totals
--> Click Save schedule to keep this setup; the category then lists its saved
-   schedules, and + New schedule starts another one from the same category
--> Check the Preview, then click Create schedules and confirm the list
+-> Click Save schedule: it goes to the Saved schedules list on the right
+-> In that list, click a schedule to edit it, move it up or down, or remove it
+-> Check the ones to make, click Create schedules and confirm
 __________________________________________________
 Author: Mohamed Bedair"""
 
@@ -28,7 +31,7 @@ clr.AddReference("WindowsBase")
 
 from System import EventHandler, Enum, Guid
 from System.Windows import (RoutedEventHandler, Thickness, CornerRadius,
-                            TextTrimming, VerticalAlignment, Visibility, FontWeights)
+                            TextTrimming, TextWrapping, VerticalAlignment, Visibility, FontWeights)
 from System.Windows.Controls import (Border, CheckBox, ComboBox, ComboBoxItem,
                                      DockPanel, Dock, StackPanel, TextBlock,
                                      Orientation, Button, TextChangedEventHandler,
@@ -39,12 +42,12 @@ from System.Windows.Media import SolidColorBrush, ColorConverter, Brushes
 from System.Windows.Threading import Dispatcher, DispatcherFrame
 from System.Windows.Interop import WindowInteropHelper
 
-from Autodesk.Revit.DB import (FilteredElementCollector, BuiltInParameter,
+from Autodesk.Revit.DB import (Category, FilteredElementCollector, BuiltInParameter,
                                StorageType, Transaction, ViewSchedule,
                                ScheduleFieldType, ScheduleFieldDisplayType,
                                ScheduleFilter, ScheduleFilterType,
                                ScheduleSortGroupField, ScheduleSortOrder,
-                               SectionType, UnitUtils)
+                               SectionType, SpecTypeId, UnitUtils)
 from Autodesk.Revit.UI import TaskDialog, TaskDialogCommonButtons
 
 from pyrevit import revit, script
@@ -81,6 +84,19 @@ OPERATORS = [
     (u"has no value", "HasNoValue"),
 ]
 NO_VALUE_OPS = (u"has a value", u"has no value")
+# ScheduleFieldType member -> where the field comes from. Types not listed are
+# the category's own fields (instance, type, count...).
+OWN = u"own"
+UNRELATED = u"unrelated"    # shared parameters of other categories: never listed
+SOURCES = {
+    "FromRoom": u"From Room", "ToRoom": u"To Room", "Room": u"Room", "Space": u"Space",
+    "ProjectInfo": u"Project Information",
+    "RevitLinkInstance": u"RVT Links", "RevitLinkType": u"RVT Links",
+    "Material": u"Material", "MaterialQuantity": u"Material",
+    "StructuralMaterial": u"Structural Material",
+    "Analytical": u"Analytical",
+    "PhysicalType": u"Physical Element", "PhysicalInstance": u"Physical Element",
+}
 DEFAULT_FIELDS = (u"Level", u"Family", u"Type", u"Count")
 DEFAULT_SORTS = (u"Level", u"Family", u"Type")
 
@@ -95,7 +111,16 @@ id_val = bd.eid_int
 
 
 
-brush = bd.brush   # lib/bd_core.py
+_brushes = {}
+
+
+def brush(color):
+    """bd.brush, made once per colour: the lists ask for hundreds of them."""
+    if color not in _brushes:
+        b = bd.brush(color)
+        b.Freeze()
+        _brushes[color] = b
+    return _brushes[color]
 
 
 DARK_TEXT = SolidColorBrush(ColorConverter.ConvertFromString("#141414"))
@@ -116,30 +141,109 @@ def is_yes_no(p):
 
 # ------------------------------------------------------------- categories
 def collect_categories():
-    """{cat id int: {...}} of schedulable categories that hold elements."""
-    counts, cats = {}, {}
+    """{cat id int: {...}} of every category Revit can schedule, with the
+    number of elements this model holds of each (0 = none)."""
+    counts, ids = {}, {}
+    for cid in ViewSchedule.GetValidCategoriesForSchedule():
+        ids[id_val(cid)] = cid
     for e in FilteredElementCollector(doc).WhereElementIsNotElementType():
         c = e.Category
-        if c is None or c.Parent is not None:
+        if c is None:
             continue
         k = id_val(c.Id)
         counts[k] = counts.get(k, 0) + 1
-        if k not in cats:
-            cats[k] = c
-    out = {}
-    for k, c in cats.items():
+        if k not in ids and c.Parent is None:
+            try:
+                if ViewSchedule.IsValidCategoryForSchedule(c.Id):
+                    ids[k] = c.Id
+            except Exception:
+                pass
+    out, used = {}, set()
+    for k in sorted(ids, reverse=True):
         try:
-            if not ViewSchedule.IsValidCategoryForSchedule(c.Id):
-                continue
+            c = Category.GetCategory(doc, ids[k])
+            name = c.Name
+            if c.Parent is not None:        # "Stairs - Runs", "Railings - Supports"
+                name = u"{} - {}".format(c.Parent.Name, name)
         except Exception:
             continue
-        out[k] = {"key": k, "name": c.Name, "cat_id": c.Id, "count": counts[k],
-                  "fields": None, "error": None, "elements": None, "info": {}}
+        if not name:
+            continue
+        # setups are saved by category name, so two categories can't share one
+        name = unique_name(name, used)
+        out[k] = {"key": k, "name": name, "cat_id": ids[k], "count": counts.get(k, 0),
+                  "fields": None, "error": None, "elements": None, "info": {},
+                  "specs": {}, "numeric": {}, "sources": [OWN]}
     return out
 
 
 def field_key(sf):
     return (int(sf.FieldType), int(id_val(sf.ParameterId)))
+
+
+_bindings = [None]
+
+
+def bound_categories():
+    """{project parameter id: set of the category ids it is assigned to}."""
+    if _bindings[0] is None:
+        out = {}
+        it = doc.ParameterBindings.ForwardIterator()
+        while it.MoveNext():
+            try:
+                out[int(id_val(it.Key.Id))] = set(id_val(c.Id) for c in it.Current.Categories)
+            except Exception:
+                continue
+        _bindings[0] = out
+    return _bindings[0]
+
+
+def carried_params(cat):
+    """Ids of the project and shared parameters found on the category's own
+    elements and types (families can bring shared ones with no project
+    assignment). One element per type is enough."""
+    found, seen = set(), set()
+
+    def read(e):
+        for p in e.Parameters:
+            pid = int(id_val(p.Id))
+            if pid > 0:
+                found.add(pid)
+
+    for e in category_elements(cat):
+        tid = id_val(e.GetTypeId())
+        if tid not in seen:
+            seen.add(tid)
+            read(e)
+    for e in FilteredElementCollector(doc).OfCategoryId(cat["cat_id"]) \
+            .WhereElementIsElementType():
+        read(e)
+    return found
+
+
+def field_spec(definition, sf):
+    """Storage, unit and number type of a field as Revit defines it - for
+    categories with no elements to read them from. None when unknown."""
+    try:
+        f = definition.AddField(sf)
+        info = {"storage": None, "unit": None, "numeric": f.CanTotal(), "values": {}}
+    except Exception:
+        return None
+    try:
+        spec = f.GetSpecTypeId()
+        if UnitUtils.IsMeasurableSpec(spec):
+            info["storage"] = StorageType.Double
+            info["unit"] = doc.GetUnits().GetFormatOptions(spec).GetUnitTypeId()
+        elif spec == SpecTypeId.Boolean.YesNo:
+            info.update({"storage": StorageType.Integer, "numeric": False,
+                         "values": {u"Yes": 1, u"No": 0}})
+        elif spec == SpecTypeId.Int.Integer:
+            info["storage"] = StorageType.Integer
+        elif spec == SpecTypeId.String.Text:
+            info["storage"] = StorageType.String
+    except Exception:
+        pass                    # older Revit: the totals button still works
+    return info
 
 
 def load_fields(cat):
@@ -153,6 +257,7 @@ def load_fields(cat):
         fields, names = [], {}
         count_key = (int(ScheduleFieldType.Count), -1)
         has_count = False
+        bound, carried = bound_categories(), None
         for sf in sched.Definition.GetSchedulableFields():
             ft = sf.FieldType
             name = sf.GetName(doc)
@@ -160,23 +265,65 @@ def load_fields(cat):
             if ft == ScheduleFieldType.Count:
                 has_count = True
                 count_key = k
-            fields.append({"key": k, "name": name, "label": name,
+            source = SOURCES.get(ft.ToString(), OWN)
+            if source == OWN and k[1] > 0 and cat["key"] not in bound.get(k[1], ()):
+                # Revit offers every shared parameter in the model to every
+                # category: keep it only if this category really has it
+                if carried is None:
+                    carried = carried_params(cat)
+                if k[1] not in carried:
+                    source = UNRELATED
+            label = name
+            if source not in (OWN, UNRELATED) and not name.lower().startswith(source.lower()):
+                label = u"{}: {}".format(source, name)
+            fields.append({"key": k, "name": name, "label": label, "source": source,
                            "is_type": ft == ScheduleFieldType.ElementType,
                            "is_count": ft == ScheduleFieldType.Count,
                            "readable": ft in (ScheduleFieldType.Instance,
                                               ScheduleFieldType.ElementType)})
-            names[name] = names.get(name, 0) + 1
+            if source == OWN:
+                names[name] = names.get(name, 0) + 1
+                if not cat["count"] and name in DEFAULT_FIELDS and fields[-1]["readable"]:
+                    # read here, so opening the category needs no second schedule
+                    cat["specs"][k] = field_spec(sched.Definition, sf)
         if not has_count:
             fields.append({"key": count_key, "name": u"Count", "label": u"Count",
+                           "source": OWN,
                            "is_type": False, "is_count": True, "readable": False})
         for f in fields:
             if names.get(f["name"], 0) > 1 and f["is_type"]:
                 f["label"] = f["name"] + u" (type)"
         fields.sort(key=lambda f: natural_key(f["label"]))
+        cat["sources"] = [OWN] + sorted(set(f["source"] for f in fields) - set([OWN, UNRELATED]))
         cat["fields"] = fields
         cat["by_key"] = dict((f["key"], f) for f in fields)
     except Exception as ex:
         cat["error"] = u"{}".format(ex)
+    finally:
+        t.RollBack()
+
+
+def load_specs(cat, keys):
+    """Read the specs of these fields through a throwaway schedule - only for a
+    category with no elements, once per field. Not inside a transaction."""
+    if cat["count"] or not cat["fields"]:
+        return
+    todo = set(k for k in keys if k not in cat["specs"]
+               and cat["by_key"].get(k, {}).get("readable"))
+    if not todo:
+        return
+    for k in todo:
+        cat["specs"][k] = None
+    t = Transaction(doc, "Read field types")
+    t.Start()
+    try:
+        d = ViewSchedule.CreateSchedule(doc, cat["cat_id"]).Definition
+        for sf in d.GetSchedulableFields():
+            k = field_key(sf)
+            if k in todo:
+                cat["specs"][k] = field_spec(d, sf)
+    except Exception:
+        pass                    # unknown specs: no totals button, text rules
     finally:
         t.RollBack()
 
@@ -217,6 +364,8 @@ def field_info(cat, key):
     category's elements (cached)."""
     if key in cat["info"]:
         return cat["info"][key]
+    if not doc.IsModifiable:            # no transaction open
+        load_specs(cat, [key])
     info = {"storage": None, "unit": None, "numeric": False, "values": {}}
     field = cat["by_key"].get(key)
     if field is not None and field["is_count"]:
@@ -258,8 +407,34 @@ def field_info(cat, key):
                 continue
             if text:
                 info["values"].setdefault(text, raw)
+        if info["storage"] is None and cat["specs"].get(key):
+            info = cat["specs"][key]
     cat["info"][key] = info
     return info
+
+
+def is_numeric(cat, key):
+    """True when the field can be totalled. Stops at the first element that has
+    the parameter; field_info reads them all, for the filter values."""
+    if key in cat["info"]:
+        return cat["info"][key]["numeric"]
+    if key not in cat["numeric"]:
+        field, value = cat["by_key"].get(key), False
+        if field is not None and field["is_count"]:
+            value = True
+        elif field is not None and field["readable"]:
+            if cat["count"]:
+                for e in category_elements(cat):
+                    p = param_of(e, field)
+                    if p is not None:
+                        value = (p.StorageType == StorageType.Double or
+                                 (p.StorageType == StorageType.Integer and not is_yes_no(p)))
+                        break
+            else:
+                load_specs(cat, [key])
+                value = bool((cat["specs"].get(key) or {}).get("numeric"))
+        cat["numeric"][key] = value
+    return cat["numeric"][key]
 
 
 # --------------------------------------------------------------- setups
@@ -297,7 +472,7 @@ def save_setups(cats, setups):
 
 
 def blank_setup(cat):
-    return {"on": False, "name": u"{} Schedule".format(cat["name"]), "links": False,
+    return {"name": u"{} Schedule".format(cat["name"]), "links": False,
             "fields": [], "totals": set(), "filters": [], "sorts": [],
             "itemize": False, "grand": True}
 
@@ -349,7 +524,9 @@ def save_lists(cats, slots):
                 raw = raw_of(e["setup"])
             else:
                 raw = dict(e["raw"] or {})
-            raw["name"] = e["name"]
+            typed = (e["setup"]["name"] or u"").strip() if e["setup"] is not None else u""
+            raw["name"] = typed or e["name"]
+            raw["order"] = e["order"]
             out.append(raw)
         if out:
             lists[name] = out
@@ -371,7 +548,7 @@ def default_setup(cat, saved):
         return s
     by_name = {}
     for f in cat["fields"]:          # instance fields first, then type fields
-        if not f["is_type"]:
+        if not f["is_type"] and f["source"] == OWN:
             by_name.setdefault(f["name"], f["key"])
     for f in cat["fields"]:
         if f["is_type"]:
@@ -519,6 +696,7 @@ def preview_table(cat, s):
     transaction that is rolled back."""
     notes = []
     rows = []
+    load_specs(cat, [r["key"] for r in s["filters"]])
     t = Transaction(doc, "Preview schedule")
     t.Start()
     try:
@@ -592,14 +770,20 @@ def show_ui(cats):
     setups = {}
     st = {"act": order[0], "tab": "fields", "sel_a": None, "sel_s": None,
           "filter_rows": [], "busy": False,
-          "slot": None,         # None = the category's unsaved setup, int = a saved schedule
-          "open": set()}        # categories whose saved list is expanded
+          "src": OWN,           # where the available fields listed come from
+          "slot": None}         # None = the category's unsaved setup, int = a saved schedule
     lists = load_lists()
-    slots = {}                  # cat key -> [{"name", "include", "raw", "setup"}]
+    slots = {}                  # cat key -> [{"name", "include", "raw", "setup", "cat", "order"}]
     for k in order:
         slots[k] = [{"name": e.get("name") or u"{} Schedule".format(cats[k]["name"]),
-                     "include": False, "raw": e, "setup": None}
+                     "include": False, "raw": e, "setup": None,
+                     "cat": k, "order": e.get("order")}
                     for e in lists.get(cats[k]["name"], [])]
+    # one running order over all categories; schedules saved before it go last
+    known = [e for k in order for e in slots[k]]
+    known.sort(key=lambda e: (e["order"] is None, e["order"] or 0))
+    for i, e in enumerate(known):
+        e["order"] = i
     result = {"ok": False, "slots": slots}
 
     tabs = {"fields": f("tabFields"), "filter": f("tabFilter"),
@@ -617,9 +801,8 @@ def show_ui(cats):
         cat = cats[k]
         load_fields(cat)
         if k not in setups or (cat["fields"] is not None and setups[k].get("_bare")):
-            on = setups[k]["on"] if k in setups else False
             setups[k] = default_setup(cat, saved)
-            setups[k]["on"] = on
+            setups[k]["name"] = next_name(k)
         return setups[k]
 
     def slot_setup(k, i):
@@ -641,11 +824,6 @@ def show_ui(cats):
             return slot_setup(k, st["slot"])
         return draft_of(k)
 
-    def is_on(k):
-        if slots[k]:
-            return any(e["include"] for e in slots[k])
-        return setups[k]["on"]
-
     def entry_name(e):
         return (e["setup"]["name"] if e["setup"] is not None else e["name"]) or u""
 
@@ -659,11 +837,8 @@ def show_ui(cats):
             name = u"{} {}".format(base, n)
         return name
 
-    def checked_count():
-        return len([k for k in order if is_on(k)])
-
     for k in order:     # bare setups until a category is opened
-        setups[k] = {"on": False, "name": u"{} Schedule".format(cats[k]["name"]),
+        setups[k] = {"name": u"{} Schedule".format(cats[k]["name"]),
                      "links": False, "fields": [], "totals": set(), "filters": [],
                      "sorts": [], "itemize": False, "grand": True, "_bare": True}
 
@@ -672,21 +847,59 @@ def show_ui(cats):
         return fld["label"] if fld else u"?"
 
     # ------------------------------------------------------- categories
+    def in_scope():
+        """Categories the list offers: all, or only the ones in this model."""
+        if not f("chkInModel").IsChecked:
+            return order
+        return [k for k in order if cats[k]["count"]]
+
+    cat_rows, drawn = {}, {}    # cat key -> its row / the state the row shows
+    no_match = text_block(u"No match", HINT)
+    f("spCats").Children.Add(no_match)
+    for k in order:
+        cat_rows[k] = Border()
+        cat_rows[k].Style = w.FindResource("Row")
+        cat_rows[k].Visibility = Visibility.Collapsed
+        f("spCats").Children.Add(cat_rows[k])
+
+    def outline(row, on):
+        """Accent border on the row that is open in the editor."""
+        row.BorderBrush = brush(ACCENT) if on else Brushes.Transparent
+        row.BorderThickness = Thickness(1)
+
+    def cat_open(k):
+        return MouseButtonEventHandler(lambda s_, a: open_item(k, None))
+
+    def fill_cat_row(k):
+        cat, row = cats[k], cat_rows[k]
+        if k not in drawn:
+            row.MouseLeftButtonUp += cat_open(k)
+        n = len(slots[k])
+        dp = DockPanel()
+        right = text_block(u"{}  \u00B7  {} saved".format(cat["count"], n) if n
+                           else u"{}".format(cat["count"]), HINT, 11)
+        right.Margin = Thickness(6, 0, 0, 0)
+        DockPanel.SetDock(right, Dock.Right)
+        dp.Children.Add(right)
+        dp.Children.Add(text_block(cat["name"], TEXT if cat["count"] else SUB))
+        row.Child = dp
+        row.ToolTip = u"{} elements \u00B7 click to set up a new schedule".format(cat["count"])
+        outline(row, k == st["act"])
+
     def render_cats():
+        """Show the rows that match, refilling only the ones that changed."""
         q = (f("txtCatSearch").Text or u"").strip().lower()
         f("txtCatHint").Opacity = 0.0 if f("txtCatSearch").Text else 1.0
-        sp = f("spCats")
-        sp.Children.Clear()
+        shown = set(k for k in in_scope() if not q or q in cats[k]["name"].lower())
         for k in order:
-            cat = cats[k]
-            if q and q not in cat["name"].lower():
-                continue
-            sp.Children.Add(cat_row(k))
-            if slots[k] and k in st["open"]:
-                for i in range(len(slots[k])):
-                    sp.Children.Add(slot_row(k, i))
-                sp.Children.Add(new_row(k))
-        f("txtCatCount").Text = u"{} of {} checked".format(checked_count(), len(order))
+            if k in shown:
+                state = (k == st["act"], len(slots[k]))
+                if drawn.get(k) != state:
+                    fill_cat_row(k)
+                    drawn[k] = state
+            cat_rows[k].Visibility = Visibility.Visible if k in shown else Visibility.Collapsed
+        no_match.Visibility = Visibility.Collapsed if shown else Visibility.Visible
+        f("txtCatCount").Text = u"{} categories".format(len(shown))
 
     def open_item(k, slot):
         """Show category k in the editor: its unsaved setup (None) or a saved one."""
@@ -694,121 +907,113 @@ def show_ui(cats):
         st["act"] = k
         st["slot"] = slot
         st["sel_a"] = st["sel_s"] = None
+        st["src"] = OWN
         f("txtFieldSearch").Text = u""
         msg(u"")
         render_all()
 
-    def cat_row(k):
-        cat, s = cats[k], setups[k]
-        has = bool(slots[k])
+    # -------------------------------------------- saved schedules (right pane)
+    saved_rows = []             # [(entry, row, checkbox, name text)] as shown
+    no_saved = text_block(u"", HINT)
+    no_saved.TextWrapping = TextWrapping.Wrap
+
+    def entries():
+        """Every saved schedule, in the order of the pane."""
+        return sorted([e for k in order for e in slots[k]], key=lambda e: e["order"])
+
+    def slot_of(e):
+        for i, other in enumerate(slots[e["cat"]]):
+            if other is e:
+                return i
+        return None
+
+    def open_entry():
+        """The saved schedule open in the editor, or None."""
+        if isinstance(st["slot"], int) and st["slot"] < len(slots[st["act"]]):
+            return slots[st["act"]][st["slot"]]
+        return None
+
+    def shown_entries():
+        q = (f("txtSavedSearch").Text or u"").strip().lower()
+        return [e for e in entries() if not q or q in entry_name(e).lower()
+                or q in cats[e["cat"]]["name"].lower()]
+
+    def saved_row(e):
         row = Border()
         row.Style = w.FindResource("Row")
-        if k == st["act"] and st["slot"] is None:
-            row.BorderBrush = brush(ACCENT)
-            row.BorderThickness = Thickness(1)
-        dp = DockPanel()
-        chev = text_block((u"\u25BE" if k in st["open"] else u"\u25B8") if has else u"", SUB, 12)
-        chev.Width = 14
-        chev.ToolTip = u"Show or hide the saved schedules" if has else None
-        DockPanel.SetDock(chev, Dock.Left)
-        cb = CheckBox()
-        cb.IsChecked = is_on(k)
-        cb.Margin = Thickness(0, 0, 6, 0)
-        DockPanel.SetDock(cb, Dock.Left)
-        if has:
-            right_text = u"{}  \u00B7  {} saved".format(cat["count"], len(slots[k]))
-        else:
-            n_fields = u"" if s.get("_bare") else u"{}f".format(len(s["fields"]))
-            right_text = u"{}  {}".format(cat["count"], n_fields).strip()
-        right = text_block(right_text, HINT, 11)
-        right.Margin = Thickness(6, 0, 0, 0)
-        DockPanel.SetDock(right, Dock.Right)
-        dp.Children.Add(chev)
-        dp.Children.Add(cb)
-        dp.Children.Add(right)
-        dp.Children.Add(text_block(cat["name"]))
-        row.Child = dp
-        row.ToolTip = (u"{} elements \u00B7 the checkbox picks all its saved schedules".format(cat["count"])
-                       if has else u"{} elements".format(cat["count"]))
-
-        def on_tick(sender, args):
-            value = bool(sender.IsChecked)
-            s["on"] = value
-            for e in slots[k]:
-                e["include"] = value
-            msg(u"")
-            render_cats()
-
-        def on_chev(sender, args):
-            if not has:
-                return
-            if k in st["open"]:
-                st["open"].discard(k)
-            else:
-                st["open"].add(k)
-            args.Handled = True
-            render_cats()
-
-        def on_open(sender, args):
-            if has:
-                st["open"].add(k)
-                open_item(k, 0)
-            else:
-                open_item(k, None)
-
-        cb.Click += RoutedEventHandler(on_tick)
-        chev.MouseLeftButtonUp += MouseButtonEventHandler(on_chev)
-        row.MouseLeftButtonUp += MouseButtonEventHandler(on_open)
-        return row
-
-    def slot_row(k, i):
-        e = slots[k][i]
-        row = Border()
-        row.Style = w.FindResource("Row")
-        row.Margin = Thickness(22, 0, 0, 2)
-        if k == st["act"] and st["slot"] == i:
-            row.BorderBrush = brush(ACCENT)
-            row.BorderThickness = Thickness(1)
+        row.Margin = Thickness(0, 0, 0, 2)
         dp = DockPanel()
         cb = CheckBox()
-        cb.IsChecked = e["include"]
-        cb.Margin = Thickness(0, 0, 6, 0)
+        cb.Margin = Thickness(0, 0, 8, 0)
+        cb.VerticalAlignment = VerticalAlignment.Center
         cb.ToolTip = u"Create this schedule"
         DockPanel.SetDock(cb, Dock.Left)
+        name = text_block(u"")
+        lines = StackPanel()
+        lines.Children.Add(name)
+        lines.Children.Add(text_block(cats[e["cat"]]["name"], HINT, 11))
         dp.Children.Add(cb)
-        dp.Children.Add(text_block(entry_name(e), SUB))
+        dp.Children.Add(lines)
         row.Child = dp
 
-        def on_tick(sender, args):
+        def on_check_entry(sender, args):
             e["include"] = bool(sender.IsChecked)
             msg(u"")
-            render_cats()
+            render_saved()
 
-        cb.Click += RoutedEventHandler(on_tick)
-        row.MouseLeftButtonUp += MouseButtonEventHandler(lambda s_, a: open_item(k, i))
-        return row
+        cb.Click += RoutedEventHandler(on_check_entry)
+        row.MouseLeftButtonUp += MouseButtonEventHandler(
+            lambda s_, a: open_item(e["cat"], slot_of(e)))
+        return (e, row, cb, name)
 
-    def new_row(k):
-        row = Border()
-        row.Style = w.FindResource("Row")
-        row.Margin = Thickness(22, 0, 0, 4)
-        if k == st["act"] and st["slot"] is None:
-            row.BorderBrush = brush(ACCENT)
-            row.BorderThickness = Thickness(1)
-        row.Child = text_block(u"+  New schedule", SUB)
-        row.ToolTip = u"Set up another schedule for {}".format(cats[k]["name"])
+    def render_saved():
+        shown, total = shown_entries(), entries()
+        f("txtSavedHint").Opacity = 0.0 if f("txtSavedSearch").Text else 1.0
+        if [id(r[0]) for r in saved_rows] != [id(e) for e in shown]:
+            have = dict((id(r[0]), r) for r in saved_rows)
+            saved_rows[:] = [have.get(id(e)) or saved_row(e) for e in shown]
+            sp = f("spSaved")
+            sp.Children.Clear()
+            sp.Children.Add(no_saved)
+            for r in saved_rows:
+                sp.Children.Add(r[1])
+        current = open_entry()
+        for e, row, cb, name in saved_rows:
+            cb.IsChecked = e["include"]
+            name.Text = entry_name(e)
+            row.ToolTip = entry_name(e)
+            outline(row, e is current)
+        if no_saved.Parent is None:
+            f("spSaved").Children.Add(no_saved)
+        no_saved.Text = (u"No match" if total else
+                         u"Nothing saved yet. Set up a category, then click Save schedule.")
+        no_saved.Visibility = Visibility.Collapsed if shown else Visibility.Visible
+        f("txtSavedCount").Text = u"{} of {} checked".format(
+            len([e for e in total if e["include"]]), len(total))
+        at = [i for i, e in enumerate(shown) if e is current]
+        f("btnSavedUp").IsEnabled = bool(at) and at[0] > 0
+        f("btnSavedDown").IsEnabled = bool(at) and at[0] < len(shown) - 1
+        f("btnRemoveSched").IsEnabled = current is not None
 
-        def on_new(sender, args):
-            sync_widgets()
-            cat = cats[k]
-            load_fields(cat)
-            fresh = default_setup(cat, saved)
-            fresh["name"] = next_name(k)
-            setups[k] = fresh
-            open_item(k, None)
+    def move_saved(step):
+        shown, current = shown_entries(), open_entry()
+        for i, e in enumerate(shown):
+            if e is current and 0 <= i + step < len(shown):
+                other = shown[i + step]
+                e["order"], other["order"] = other["order"], e["order"]
+                break
+        render_saved()
 
-        row.MouseLeftButtonUp += MouseButtonEventHandler(on_new)
-        return row
+    def check_saved(value):
+        for e in shown_entries():
+            e["include"] = value
+        render_saved()
+
+    f("txtSavedSearch").TextChanged += TextChangedEventHandler(lambda s_, a: render_saved())
+    f("btnSavedAll").Click += RoutedEventHandler(lambda s_, a: check_saved(True))
+    f("btnSavedNone").Click += RoutedEventHandler(lambda s_, a: check_saved(False))
+    f("btnSavedUp").Click += RoutedEventHandler(lambda s_, a: move_saved(-1))
+    f("btnSavedDown").Click += RoutedEventHandler(lambda s_, a: move_saved(1))
 
     # ----------------------------------------------------------- header
     def render_header():
@@ -817,18 +1022,14 @@ def show_ui(cats):
         st["busy"] = True
         f("tbCat").Text = cat["name"]
         if isinstance(st["slot"], int):
-            where = u"saved schedule {} of {}".format(st["slot"] + 1, len(slots[k]))
-        elif slots[k]:
-            where = u"new schedule, not saved yet"
+            where = u"saved schedule"
         else:
-            where = u""
+            where = u"new schedule, not saved yet"
         f("tbCatCount").Text = u"{} elements in this model{}".format(
             cat["count"], (u"  \u00B7  " + where) if where else u"")
         f("btnSaveSched").Content = (u"Update schedule" if isinstance(st["slot"], int)
                                      else u"Save schedule")
         f("btnSaveSched").IsEnabled = not cat["error"]
-        f("btnRemoveSched").Visibility = (Visibility.Visible if isinstance(st["slot"], int)
-                                          else Visibility.Collapsed)
         f("txtName").Text = s["name"]
         f("chkLinks").IsChecked = s["links"]
         f("chkItemize").IsChecked = s["itemize"]
@@ -854,15 +1055,21 @@ def show_ui(cats):
 
     def render_all():
         render_cats()
+        render_saved()
         render_header()
         render_tab()
 
     # ------------------------------------------------------------ fields
+    def highlight(row, on):
+        if on:
+            row.Background = brush(MUTED)
+        else:
+            row.ClearValue(Border.BackgroundProperty)       # back to the Row style
+
     def field_row(text, selected, side_text=u"", on_click=None, on_double=None, extra=None):
         row = Border()
         row.Style = w.FindResource("Row")
-        if selected:
-            row.Background = brush(MUTED)
+        highlight(row, selected)
         dp = DockPanel()
         if extra is not None:
             DockPanel.SetDock(extra, Dock.Right)
@@ -883,26 +1090,78 @@ def show_ui(cats):
         row.MouseLeftButtonDown += MouseButtonEventHandler(down)
         return row
 
+    avail = {}          # (cat key, source) -> (panel, {field key: row}), built once
+    sched_rows = {}     # field key -> its row in the scheduled list
+    no_field = text_block(u"", HINT)
+    f("spAvail").Children.Add(no_field)
+
+    cb_source = ComboBox()
+    f("ccSource").Content = boxed(cb_source)
+    source_of = [None]          # category the dropdown is filled for
+
+    def render_sources():
+        k, cat = st["act"], cats[st["act"]]
+        st["busy"] = True
+        if source_of[0] != k:
+            cb_source.Items.Clear()
+            for src in cat["sources"]:
+                cb_source.Items.Add(combo_item(cat["name"] if src == OWN else src, src))
+            cb_source.IsEnabled = len(cat["sources"]) > 1
+            source_of[0] = k
+        cb_source.SelectedIndex = cat["sources"].index(st["src"])
+        st["busy"] = False
+
+    def on_source(sender, args):
+        src = tag_of(cb_source)
+        if st["busy"] or src is None or src == st["src"]:
+            return
+        st["src"], st["sel_a"] = src, None
+        render_fields()
+
+    cb_source.SelectionChanged += SelectionChangedEventHandler(on_source)
+
+    def avail_rows(k, src):
+        if (k, src) not in avail:
+            panel, rows = StackPanel(), {}
+            for fld in cats[k]["fields"]:
+                if fld["source"] != src:
+                    continue
+                kind = u"type" if fld["is_type"] else (u"#" if fld["is_count"] else u"")
+                row = field_row(fld["label"], False, kind, on_click=sel_avail(fld["key"]),
+                                on_double=add_field(fld["key"]))
+                rows[fld["key"]] = row
+                panel.Children.Add(row)
+            f("spAvail").Children.Add(panel)
+            avail[(k, src)] = (panel, rows)
+        return avail[(k, src)]
+
     def render_fields():
-        cat, s = cats[st["act"]], setup_of(st["act"])
+        k = st["act"]
+        cat, s = cats[k], setup_of(k)
+        if cat["fields"] is None:
+            return
         q = (f("txtFieldSearch").Text or u"").strip().lower()
         f("txtFieldHint").Opacity = 0.0 if f("txtFieldSearch").Text else 1.0
-        sp_a, sp_s = f("spAvail"), f("spSched")
-        sp_a.Children.Clear()
+        render_sources()
+        panel, rows = avail_rows(k, st["src"])
+        for other, _rows in avail.values():
+            other.Visibility = Visibility.Visible if other is panel else Visibility.Collapsed
+        shown = 0
+        for key, row in rows.items():
+            show = key not in s["fields"] and q in cat["by_key"][key]["label"].lower()
+            shown += show
+            row.Visibility = Visibility.Visible if show else Visibility.Collapsed
+            highlight(row, key == st["sel_a"])
+        no_field.Text = u"No match" if q else u"No fields left"
+        no_field.Visibility = Visibility.Collapsed if shown else Visibility.Visible
+
+        sp_s = f("spSched")
         sp_s.Children.Clear()
-        for fld in cat["fields"]:
-            if fld["key"] in s["fields"] or (q and q not in fld["label"].lower()):
-                continue
-            kind = u"type" if fld["is_type"] else (u"#" if fld["is_count"] else u"")
-            sp_a.Children.Add(field_row(fld["label"], st["sel_a"] == fld["key"], kind,
-                                        on_click=sel_avail(fld["key"]),
-                                        on_double=add_field(fld["key"])))
-        if not sp_a.Children.Count:
-            sp_a.Children.Add(text_block(u"No fields left" if not q else u"No match", HINT))
+        sched_rows.clear()
+        load_specs(cat, s["fields"])
         for i, key in enumerate(s["fields"]):
             extra = None
-            info = field_info(cat, key)
-            if info["numeric"] and not cat["by_key"].get(key, {}).get("is_count"):
+            if is_numeric(cat, key) and not cat["by_key"].get(key, {}).get("is_count"):
                 extra = ToggleButton()
                 extra.Style = w.FindResource("Tgl")
                 extra.Content = u"\u03A3"
@@ -911,27 +1170,27 @@ def show_ui(cats):
                 extra.IsChecked = key in s["totals"]
                 extra.ToolTip = u"Calculate totals"
                 extra.Click += RoutedEventHandler(toggle_total(key))
-            sp_s.Children.Add(field_row(u"{}.  {}".format(i + 1, label(cat, key)),
-                                        st["sel_s"] == key, on_click=sel_sched(key),
-                                        on_double=remove_field(key), extra=extra))
+            row = field_row(u"{}.  {}".format(i + 1, label(cat, key)),
+                            st["sel_s"] == key, on_click=sel_sched(key),
+                            on_double=remove_field(key), extra=extra)
+            sched_rows[key] = row
+            sp_s.Children.Add(row)
         if not s["fields"]:
             sp_s.Children.Add(text_block(u"Add at least one field", HINT))
-        render_cats_light()
 
-    def render_cats_light():
-        f("txtCatCount").Text = u"{} of {} checked".format(checked_count(), len(order))
+    def select(which, rows, key):
+        """Move the highlight only - nothing is rebuilt."""
+        old, st[which] = st[which], key
+        if old in rows:
+            highlight(rows[old], False)
+        if key in rows:
+            highlight(rows[key], True)
 
     def sel_avail(key):
-        def h():
-            st["sel_a"] = key
-            render_fields()
-        return h
+        return lambda: select("sel_a", avail_rows(st["act"], st["src"])[1], key)
 
     def sel_sched(key):
-        def h():
-            st["sel_s"] = key
-            render_fields()
-        return h
+        return lambda: select("sel_s", sched_rows, key)
 
     def add_field(key):
         def h():
@@ -942,7 +1201,6 @@ def show_ui(cats):
             st["sel_s"] = key
             msg(u"")
             render_fields()
-            render_cats()
         return h
 
     def remove_field(key):
@@ -952,9 +1210,12 @@ def show_ui(cats):
                 s["fields"].remove(key)
             s["totals"].discard(key)
             s["sorts"] = [o for o in s["sorts"] if o["key"] != key]
+            # filter rules only work on scheduled fields, so they go with the field
+            kept = [r for r in s["filters"] if r["key"] != key]
+            msg(u"Its filter rule was removed too." if len(kept) < len(s["filters"]) else u"")
+            s["filters"] = kept
             st["sel_s"] = None
             render_fields()
-            render_cats()
         return h
 
     def toggle_total(key):
@@ -1003,14 +1264,21 @@ def show_ui(cats):
             rule["value"] = vcombo.Text or u""
         st["filter_rows"] = [x for x in st["filter_rows"] if x[0] in s["filters"]]
 
+    def filter_choices(cat, s):
+        """The scheduled fields, in their order (Count can't be filtered)."""
+        return [cat["by_key"][key] for key in s["fields"]
+                if key in cat["by_key"] and not cat["by_key"][key]["is_count"]]
+
     def render_filters():
         cat, s = cats[st["act"]], setup_of(st["act"])
         sp = f("spFilters")
         sp.Children.Clear()
         st["filter_rows"] = []
-        choices = [fld for fld in cat["fields"] if not fld["is_count"]]
-        for i, rule in enumerate(s["filters"]):
-            sp.Children.Add(filter_row(cat, s, rule, choices))
+        choices = filter_choices(cat, s)
+        for rule in s["filters"]:
+            # an older saved rule can be on a field that isn't scheduled: keep it
+            own = [cat["by_key"][rule["key"]]] if rule["key"] not in s["fields"] else []
+            sp.Children.Add(filter_row(cat, s, rule, choices + own))
         if not s["filters"]:
             sp.Children.Add(text_block(u"No rules: every element is scheduled", HINT))
         f("btnAddRule").IsEnabled = len(s["filters"]) < MAX_FILTERS
@@ -1080,12 +1348,12 @@ def show_ui(cats):
     def on_add_rule(sender, args):
         cat, s = cats[st["act"]], setup_of(st["act"])
         sync_filters()
-        choices = [fld for fld in cat["fields"] if not fld["is_count"]]
-        if not choices or len(s["filters"]) >= MAX_FILTERS:
+        choices = filter_choices(cat, s)
+        if not choices:
+            return msg(u"Add fields first: rules work on the scheduled fields.")
+        if len(s["filters"]) >= MAX_FILTERS:
             return
-        first = s["fields"][0] if s["fields"] and s["fields"][0] in \
-            [c["key"] for c in choices] else choices[0]["key"]
-        s["filters"].append({"key": first, "op": OPERATORS[0][0], "value": u""})
+        s["filters"].append({"key": choices[0]["key"], "op": OPERATORS[0][0], "value": u""})
         render_filters()
 
     f("btnAddRule").Click += RoutedEventHandler(on_add_rule)
@@ -1171,6 +1439,8 @@ def show_ui(cats):
     def on_name(sender, args):
         if not st["busy"]:
             setup_of(st["act"])["name"] = f("txtName").Text
+            if open_entry() is not None:
+                render_saved()
 
     f("txtName").TextChanged += TextChangedEventHandler(on_name)
 
@@ -1238,18 +1508,8 @@ def show_ui(cats):
     def on_cat_search(sender, args):
         render_cats()
 
-    def set_all(value):
-        q = (f("txtCatSearch").Text or u"").strip().lower()
-        for k in order:
-            if not q or q in cats[k]["name"].lower():
-                setups[k]["on"] = value
-                for e in slots[k]:
-                    e["include"] = value
-        render_cats()
-
     f("txtCatSearch").TextChanged += TextChangedEventHandler(on_cat_search)
-    f("btnCatAll").Click += RoutedEventHandler(lambda s_, a: set_all(True))
-    f("btnCatNone").Click += RoutedEventHandler(lambda s_, a: set_all(False))
+    f("chkInModel").Click += RoutedEventHandler(lambda s_, a: render_cats())
 
     # ------------------------------------------------- saved schedules
     def on_save_sched(sender, args):
@@ -1277,12 +1537,19 @@ def show_ui(cats):
             msg(u"Schedule updated.", ok=True)
         else:
             copy = clone_setup(s)
-            slots[k].append({"name": name, "include": True, "raw": None, "setup": copy})
+            last = max([e["order"] for e in entries()] or [-1])
+            slots[k].append({"name": name, "include": True, "raw": None, "setup": copy,
+                             "cat": k, "order": last + 1})
             st["slot"] = len(slots[k]) - 1
-            s["on"] = False
-            msg(u"Saved under {}.".format(cat["name"]), ok=True)
-        st["open"].add(k)
+            # the next click on the category starts a new schedule
+            setups[k] = default_setup(cat, saved)
+            setups[k]["name"] = next_name(k)
+            st["filter_rows"] = []
+            msg(u"Saved. Click {} again for another one.".format(cat["name"]), ok=True)
+            if st["tab"] in ("filter", "sort"):       # their rows edit one setup
+                render_tab()
         render_cats()
+        render_saved()
         render_header()
 
     def on_remove_sched(sender, args):
@@ -1291,7 +1558,9 @@ def show_ui(cats):
             return
         name = entry_name(slots[k][st["slot"]])
         del slots[k][st["slot"]]
-        open_item(k, 0 if slots[k] else None)
+        st["slot"] = None
+        st["filter_rows"] = []
+        open_item(k, None)
         msg(u"Removed '{}'.".format(name), ok=True)
 
     f("btnSaveSched").Click += RoutedEventHandler(on_save_sched)
@@ -1301,15 +1570,12 @@ def show_ui(cats):
     def on_create(sender, args):
         sync_widgets()
         plan = []                       # (category key, setup) per schedule
-        for k in order:
-            if slots[k]:
-                for i, e in enumerate(slots[k]):
-                    if e["include"]:
-                        plan.append((k, slot_setup(k, i)))
-            elif setups[k]["on"]:
-                plan.append((k, draft_of(k)))
+        for e in entries():
+            if e["include"]:
+                plan.append((e["cat"], slot_setup(e["cat"], slot_of(e))))
         if not plan:
-            return msg(u"Check at least one category or saved schedule.")
+            return msg(u"Check at least one schedule in Saved schedules." if entries() else
+                       u"Save a schedule first, then create it.")
         problems = []
         for k, s in plan:
             what = u"{} / {}".format(cats[k]["name"], s["name"] or u"(no name)")
@@ -1350,11 +1616,11 @@ def show_ui(cats):
     f("btnCreate").Click += RoutedEventHandler(on_create)
     f("btnCancel").Click += RoutedEventHandler(lambda s_, a: w.Close())
 
-    # pick the first category that holds elements of a common BOQ kind
-    for k in order:
-        if cats[k]["name"] in (u"Walls", u"Doors", u"Floors"):
-            st["act"] = k
-            break
+    # start on a common BOQ category that holds elements, else on any that does
+    present = [k for k in order if cats[k]["count"]]
+    common = [k for k in present if cats[k]["name"] in (u"Walls", u"Doors", u"Floors")]
+    if present:
+        st["act"] = (common or present)[0]
     render_all()
     enable_combo_search(w)
 
@@ -1394,7 +1660,7 @@ def main():
         return
     cats = collect_categories()
     if not cats:
-        bd.alert(u"No schedulable elements found in this model.", TITLE)
+        bd.alert(u"No schedulable categories found.", TITLE)
         return
     res = show_ui(cats)
     save_lists(cats, res["slots"])      # saved schedules are kept even on Cancel
@@ -1405,6 +1671,8 @@ def main():
 
     taken = existing_names()
     created, notes, first = [], [], [None]
+    for k, s in res["plan"]:            # before the transaction below opens
+        load_specs(cats[k], [r["key"] for r in s["filters"]])
     t = Transaction(doc, "Create schedules")
     t.Start()
     try:
