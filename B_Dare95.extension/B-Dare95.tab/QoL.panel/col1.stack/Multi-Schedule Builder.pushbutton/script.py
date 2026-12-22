@@ -12,7 +12,8 @@ How-to:
 -> The list has every category Revit can schedule; check "Only categories in this
    model" under it to hide the ones with no elements
 -> Fields: add, remove and order the columns; the sum button adds totals to a number column
--> "Fields from" switches to related fields, like the From Room and To Room of doors
+-> "Fields from" switches to related fields, like the From Room and To Room of doors;
+   RVT Links is there while "Include elements in linked models" is checked
 -> Filter: keep only the elements that pass your rules on the scheduled fields
 -> Sorting / grouping: sort levels with headers, footers and blank lines, itemize on or off, grand totals
 -> Click Save schedule: it goes to the Saved schedules list on the right
@@ -174,7 +175,8 @@ def collect_categories():
         name = unique_name(name, used)
         out[k] = {"key": k, "name": name, "cat_id": ids[k], "count": counts.get(k, 0),
                   "fields": None, "error": None, "elements": None, "info": {},
-                  "specs": {}, "numeric": {}, "sources": [OWN]}
+                  "specs": {}, "numeric": {},
+                  "sources": [OWN], "link_sources": [OWN]}
     return out
 
 
@@ -259,7 +261,17 @@ def load_fields(cat):
         count_key = (int(ScheduleFieldType.Count), -1)
         has_count = False
         bound, carried = bound_categories(), None
-        for sf in sched.Definition.GetSchedulableFields():
+        found = [(sf, False) for sf in sched.Definition.GetSchedulableFields()]
+        plain = set(field_key(sf) for sf, _only in found)
+        try:
+            # some fields (the RVT Links group) exist only with links included
+            sched.Definition.IncludeLinkedFiles = True
+            found += [(sf, True) for sf in sched.Definition.GetSchedulableFields()
+                      if field_key(sf) not in plain]
+            sched.Definition.IncludeLinkedFiles = False
+        except Exception:
+            pass                # this category can't include links
+        for sf, links_only in found:
             ft = sf.FieldType
             name = sf.GetName(doc)
             k = field_key(sf)
@@ -275,9 +287,11 @@ def load_fields(cat):
                 if k[1] not in carried:
                     source = UNRELATED
             label = name
-            if source not in (OWN, UNRELATED) and not name.lower().startswith(source.lower()):
+            if source not in (OWN, UNRELATED) and \
+                    not name.lower().startswith(source.lower().rstrip("s")):    # "RVT Link: Name"
                 label = u"{}: {}".format(source, name)
             fields.append({"key": k, "name": name, "label": label, "source": source,
+                           "links_only": links_only,
                            "is_type": ft == ScheduleFieldType.ElementType,
                            "is_count": ft == ScheduleFieldType.Count,
                            "readable": ft in (ScheduleFieldType.Instance,
@@ -289,13 +303,16 @@ def load_fields(cat):
                     cat["specs"][k] = field_spec(sched.Definition, sf)
         if not has_count:
             fields.append({"key": count_key, "name": u"Count", "label": u"Count",
-                           "source": OWN,
+                           "source": OWN, "links_only": False,
                            "is_type": False, "is_count": True, "readable": False})
         for f in fields:
             if names.get(f["name"], 0) > 1 and f["is_type"]:
                 f["label"] = f["name"] + u" (type)"
         fields.sort(key=lambda f: natural_key(f["label"]))
-        cat["sources"] = [OWN] + sorted(set(f["source"] for f in fields) - set([OWN, UNRELATED]))
+        for group, usable in (("sources", [f for f in fields if not f["links_only"]]),
+                              ("link_sources", fields)):
+            cat[group] = [OWN] + sorted(set(f["source"] for f in usable)
+                                        - set([OWN, UNRELATED]))
         cat["fields"] = fields
         cat["by_key"] = dict((f["key"], f) for f in fields)
     except Exception as ex:
@@ -605,6 +622,11 @@ def build_schedule(cat, s, name, notes):
     except Exception:
         notes.append(u"{}: name '{}' refused - Revit's name kept".format(cat["name"], name))
     d = sched.Definition
+    if s["links"]:
+        try:
+            d.IncludeLinkedFiles = True
+        except Exception:
+            notes.append(u"{}: elements in linked models can't be included".format(cat["name"]))
     available = {}
     for sf in d.GetSchedulableFields():
         available[field_key(sf)] = sf
@@ -670,11 +692,6 @@ def build_schedule(cat, s, name, notes):
     if s["grand"]:
         d.ShowGrandTotalTitle = True
         d.ShowGrandTotalCount = True
-    if s["links"]:
-        try:
-            d.IncludeLinkedFiles = True
-        except Exception:
-            notes.append(u"{}: elements in linked models can't be included".format(cat["name"]))
     return sched
 
 
@@ -1101,18 +1118,21 @@ def show_ui(cats):
 
     cb_source = ComboBox()
     f("ccSource").Content = boxed(cb_source)
-    source_of = [None]          # category the dropdown is filled for
+    source_of = [None]          # (category, links included) the dropdown is filled for
 
     def render_sources():
-        k, cat = st["act"], cats[st["act"]]
+        k, cat, links = st["act"], cats[st["act"]], bool(setup_of(st["act"])["links"])
+        sources = cat["link_sources" if links else "sources"]
+        if st["src"] not in sources:
+            st["src"], st["sel_a"] = OWN, None
         st["busy"] = True
-        if source_of[0] != k:
+        if source_of[0] != (k, links):
             cb_source.Items.Clear()
-            for src in cat["sources"]:
+            for src in sources:
                 cb_source.Items.Add(combo_item(cat["name"] if src == OWN else src, src))
-            cb_source.IsEnabled = len(cat["sources"]) > 1
-            source_of[0] = k
-        cb_source.SelectedIndex = cat["sources"].index(st["src"])
+            cb_source.IsEnabled = len(sources) > 1
+            source_of[0] = (k, links)
+        cb_source.SelectedIndex = sources.index(st["src"])
         st["busy"] = False
 
     def on_source(sender, args):
@@ -1152,7 +1172,9 @@ def show_ui(cats):
             other.Visibility = Visibility.Visible if other is panel else Visibility.Collapsed
         shown = 0
         for key, row in rows.items():
-            show = key not in s["fields"] and q in cat["by_key"][key]["label"].lower()
+            fld = cat["by_key"][key]
+            show = (key not in s["fields"] and q in fld["label"].lower()
+                    and (s["links"] or not fld["links_only"]))
             shown += show
             row.Visibility = Visibility.Visible if show else Visibility.Collapsed
             highlight(row, key == st["sel_a"])
@@ -1435,8 +1457,34 @@ def show_ui(cats):
                 setup_of(st["act"])[attr] = bool(sender.IsChecked)
         return h
 
-    for chk, attr in ((f("chkItemize"), "itemize"), (f("chkGrand"), "grand"),
-                      (f("chkLinks"), "links")):
+    def on_links(sender, args):
+        """Links on: the RVT Links fields are offered. Off: they go, and so do
+        the scheduled ones, as Revit can't schedule them without links."""
+        if st["busy"]:
+            return
+        sync_widgets()
+        cat, s = cats[st["act"]], setup_of(st["act"])
+        s["links"] = bool(sender.IsChecked)
+        msg(u"")
+        if cat["fields"] is None:
+            return
+        if not s["links"]:
+            gone = set(fld["key"] for fld in cat["fields"] if fld["links_only"])
+            n = len([key for key in s["fields"] if key in gone])
+            s["fields"] = [key for key in s["fields"] if key not in gone]
+            s["totals"] = s["totals"] - gone
+            s["sorts"] = [o for o in s["sorts"] if o["key"] not in gone]
+            s["filters"] = [r for r in s["filters"] if r["key"] not in gone]
+            if n:
+                msg(u"{} linked model field{} removed from the schedule.".format(
+                    n, u"" if n == 1 else u"s"))
+        if st["tab"] != "preview":
+            render_tab()
+
+    f("chkLinks").Checked += RoutedEventHandler(on_links)
+    f("chkLinks").Unchecked += RoutedEventHandler(on_links)
+
+    for chk, attr in ((f("chkItemize"), "itemize"), (f("chkGrand"), "grand")):
         chk.Checked += RoutedEventHandler(on_check(attr))
         chk.Unchecked += RoutedEventHandler(on_check(attr))
 
