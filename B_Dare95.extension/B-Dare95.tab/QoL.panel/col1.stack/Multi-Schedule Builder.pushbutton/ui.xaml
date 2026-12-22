@@ -177,18 +177,23 @@
             <TextBlock Grid.Column="0" Text="Schedule name" Style="{StaticResource Sub}"
                        VerticalAlignment="Center" Margin="0,0,8,0"/>
             <TextBox Grid.Column="1" x:Name="txtName"/>
-            <CheckBox Grid.Column="2" x:Name="chkLinks" Content="Include elements in linked models"
-                      Margin="12,0,0,0"/>
-            <Button Grid.Column="3" x:Name="btnSaveSched" Content="Save schedule" Style="{StaticResource Btn}"
+            <Button Grid.Column="2" x:Name="btnSaveSched" Content="Save schedule" Style="{StaticResource Btn}"
                     Margin="12,0,0,0" Padding="12,0"
                     ToolTip="Keep this setup in the Saved schedules list"/>
+            <Button Grid.Column="3" x:Name="btnSaveNew" Content="Save new schedule" Style="{StaticResource Btn}"
+                    Margin="6,0,0,0" Padding="12,0" Visibility="Collapsed"
+                    ToolTip="Save these settings as another schedule; the open one stays as it was last saved"/>
           </Grid>
-          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-            <ToggleButton x:Name="tabFields" Content="Fields" Style="{StaticResource Tgl}" Margin="0,0,6,0"/>
-            <ToggleButton x:Name="tabFilter" Content="Filter" Style="{StaticResource Tgl}" Margin="0,0,6,0"/>
-            <ToggleButton x:Name="tabSort" Content="Sorting / grouping" Style="{StaticResource Tgl}" Margin="0,0,6,0"/>
-            <ToggleButton x:Name="tabPreview" Content="Preview" Style="{StaticResource Tgl}"/>
-          </StackPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <CheckBox DockPanel.Dock="Right" x:Name="chkLinks" Content="Include elements in linked models"
+                      VerticalAlignment="Center" Margin="12,0,0,0"/>
+            <StackPanel Orientation="Horizontal">
+              <ToggleButton x:Name="tabFields" Content="Fields" Style="{StaticResource Tgl}" Margin="0,0,6,0"/>
+              <ToggleButton x:Name="tabFilter" Content="Filter" Style="{StaticResource Tgl}" Margin="0,0,6,0"/>
+              <ToggleButton x:Name="tabSort" Content="Sorting / grouping" Style="{StaticResource Tgl}" Margin="0,0,6,0"/>
+              <ToggleButton x:Name="tabPreview" Content="Preview" Style="{StaticResource Tgl}"/>
+            </StackPanel>
+          </DockPanel>
 
           <Grid>
             <TextBlock x:Name="tbCatError" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Visibility="Collapsed"/>

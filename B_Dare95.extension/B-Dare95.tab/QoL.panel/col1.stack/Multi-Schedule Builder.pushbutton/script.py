@@ -17,6 +17,7 @@ How-to:
 -> Sorting / grouping: sort levels with headers, footers and blank lines, itemize on or off, grand totals
 -> Click Save schedule: it goes to the Saved schedules list on the right
 -> In that list, click a schedule to edit it, move it up or down, or remove it
+-> Save new schedule keeps the open schedule as it was and saves your changes as another one
 -> Check the ones to make, click Create schedules and confirm
 __________________________________________________
 Author: Mohamed Bedair"""
@@ -816,6 +817,7 @@ def show_ui(cats):
                 apply_raw(s, cat, e["raw"])
             s["name"] = e["name"]
             e["setup"] = s
+            e["base"] = clone_setup(s)      # as last saved, for Save new schedule
         return e["setup"]
 
     def setup_of(k):
@@ -1030,6 +1032,8 @@ def show_ui(cats):
         f("btnSaveSched").Content = (u"Update schedule" if isinstance(st["slot"], int)
                                      else u"Save schedule")
         f("btnSaveSched").IsEnabled = not cat["error"]
+        f("btnSaveNew").Visibility = (Visibility.Visible if open_entry() is not None
+                                      and not cat["error"] else Visibility.Collapsed)
         f("txtName").Text = s["name"]
         f("chkLinks").IsChecked = s["links"]
         f("chkItemize").IsChecked = s["itemize"]
@@ -1512,6 +1516,41 @@ def show_ui(cats):
     f("chkInModel").Click += RoutedEventHandler(lambda s_, a: render_cats())
 
     # ------------------------------------------------- saved schedules
+    def add_entry(k, setup):
+        """Add *setup* to the saved schedules, last and checked, and open it."""
+        last = max([e["order"] for e in entries()] or [-1])
+        slots[k].append({"name": setup["name"], "include": True, "raw": None,
+                         "setup": setup, "base": clone_setup(setup),
+                         "cat": k, "order": last + 1})
+        st["slot"] = len(slots[k]) - 1
+
+    def on_save_new(sender, args):
+        """Save the open schedule's settings as another schedule. The open one
+        goes back to how it was last saved."""
+        sync_widgets()
+        k, e = st["act"], open_entry()
+        if e is None:
+            return
+        s = setup_of(k)
+        typed = (s["name"] or u"").strip()
+        if not typed:
+            return msg(u"Give the schedule a name.")
+        if not s["fields"]:
+            return msg(u"Add at least one field.")
+        taken = set(entry_name(x).strip().lower() for x in entries() if x is not e)
+        taken.add(e["base"]["name"].strip().lower())
+        name, n = typed, 2
+        while name.lower() in taken:
+            name = u"{} {}".format(typed, n)
+            n += 1
+        copy = clone_setup(s)
+        copy["name"] = name
+        e["setup"] = clone_setup(e["base"])
+        add_entry(k, copy)
+        st["filter_rows"] = []
+        render_all()
+        msg(u"Saved as '{}'.".format(name), ok=True)
+
     def on_save_sched(sender, args):
         sync_widgets()
         k = st["act"]
@@ -1534,13 +1573,10 @@ def show_ui(cats):
             e = slots[k][st["slot"]]
             e["name"] = name
             e["include"] = True
+            e["base"] = clone_setup(s)
             msg(u"Schedule updated.", ok=True)
         else:
-            copy = clone_setup(s)
-            last = max([e["order"] for e in entries()] or [-1])
-            slots[k].append({"name": name, "include": True, "raw": None, "setup": copy,
-                             "cat": k, "order": last + 1})
-            st["slot"] = len(slots[k]) - 1
+            add_entry(k, clone_setup(s))
             # the next click on the category starts a new schedule
             setups[k] = default_setup(cat, saved)
             setups[k]["name"] = next_name(k)
@@ -1564,6 +1600,7 @@ def show_ui(cats):
         msg(u"Removed '{}'.".format(name), ok=True)
 
     f("btnSaveSched").Click += RoutedEventHandler(on_save_sched)
+    f("btnSaveNew").Click += RoutedEventHandler(on_save_new)
     f("btnRemoveSched").Click += RoutedEventHandler(on_remove_sched)
 
     # ------------------------------------------------------ create / cancel
