@@ -483,6 +483,7 @@ def _b95_panel_mover(uiapp):
         ('Monitoring', 'Collaborate'),
         ('Modify Elements', 'Modify'),
         ('Selection', 'Modify'),
+        ('Families', 'Insert'),
     ]
 
     # Panels that no longer exist in the extension but may still sit in a
